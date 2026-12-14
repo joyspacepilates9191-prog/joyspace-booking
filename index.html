@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Joy Space Pilates 課程預約</title>
-<meta name="claude:search" content="皮拉提斯教室的 LINE 課程預約頁示範版。學員可以依日期瀏覽課表、預約或候補課程、取消預約，並查看剩餘堂數；管理者可點名、看名單、為學員加值堂數；老師只能為自己的課點名、看名單。一對一課程以空檔方式開放預約，額滿可候補。有光明館、星光館兩館，課表上方可切換館別，堂數兩館共用。手機版介面，暖米色底搭配鼠尾草綠按鈕，類似預約 App。">
+<meta name="claude:search" content="皮拉提斯教室的 LINE 課程預約頁示範版。學員可以依日期瀏覽課表、預約或候補課程、取消預約，並查看剩餘堂數與點數（一對一、一對二扣堂數，精緻小班扣點數）；管理者可點名、看名單、為學員加值堂數；老師只能為自己的課點名、看名單。一對一課程以空檔方式開放預約，額滿可候補。有光明館、星光館兩館，課表上方可切換館別，堂數兩館共用。手機版介面，暖米色底搭配鼠尾草綠按鈕，類似預約 App。">
 
 <script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
 <style>
@@ -213,8 +213,14 @@ function branchSeg() {
 }
 function manageDayList() { return [...new Set(manageClasses().map(c => c.date))].sort(); }
 function canManage() { return !!(state.data.isAdmin || state.data.isTeacher); }
+const WALLET_ORDER = ['一對一', '一對二', '點數'];
+const WALLET_HINT = { '一對一': '專屬一對一', '一對二': '專屬一對二', '點數': '精緻小班' };
+function wallet(m, w) { return (m && m.wallets && m.wallets[w]) || { label: w, unit: w === '點數' ? '點' : '堂', balance: 0, expiry: '', leaveLeft: 0 }; }
+function costTxt(cost) { cost = cost || { wallet: '一對一', unit: '堂', amount: 1 }; return cost.amount + ' ' + cost.unit + (cost.wallet === '點數' ? '' : '（' + cost.wallet + '）'); }
+function addDaysStr(n) { const d = new Date(); d.setDate(d.getDate() + n); return d.toLocaleDateString('sv-SE'); }
 function tLabel(t) { return !t ? '' : t === '不指定' ? '不指定老師' : esc(t) + ' 老師'; }
-function pvTag(c) { return c.isPrivate ? '<span class="tag pv">一對一</span>' : ''; }
+// 課程名稱已經寫明「專屬一對一」，所以不再另外加標籤；名稱沒寫到的一對一課才補上
+function pvTag(c) { return c.isPrivate && !String(c.title || '').includes('一對一') ? '<span class="tag pv">一對一</span>' : ''; }
 function toast(msg, err) {
   document.querySelectorAll('.toast').forEach(t => t.remove());
   const t = document.createElement('div');
@@ -308,7 +314,7 @@ function classesView() {
     return `<div class="card cls">
         <div class="time"><b>${c.start}</b><small>${c.end}</small></div>
         <div class="info"><h3>${esc(c.title)}${pvTag(c)}</h3>
-          <p>${c.teacher ? tLabel(c.teacher) + '・' : ''}${c.isPrivate ? (full ? (c.waitCount ? `已被預約・${c.waitCount} 人候補` : '已被預約') : '可預約') : full ? (c.waitCount ? `額滿・${c.waitCount} 人候補` : '額滿') : `剩 ${left} 位`}</p>
+          <p>${[tLabel(c.teacher), c.isPrivate ? (full ? (c.waitCount ? `已被預約・${c.waitCount} 人候補` : '已被預約') : '') : full ? (c.waitCount ? `額滿・${c.waitCount} 人候補` : '額滿') : `剩 ${left} 位`].filter(Boolean).join('・')}</p>
           ${c.status !== '取消' && !c.isPrivate ? seats(c) : ''}</div>
         ${action}</div>`;
   }).join('');
@@ -324,13 +330,13 @@ function mineView() {
   const past = d.myBookings.filter(b => !up.includes(b)).reverse();
   const item = (b, showCancel) => `<div class="card"><div class="row">
       <div class="grow"><b>${md(b.date)}（${wd(b.date)}）${b.start}</b>
-        <div style="color:var(--muted);font-size:13px">${esc(b.title)}${b.teacher ? '・' + tLabel(b.teacher) : ''}${b.isPrivate ? '・一對一' : ''}${branches().length > 1 && b.branch ? '・' + esc(b.branch) : ''}</div></div>
+        <div style="color:var(--muted);font-size:13px">${esc(b.title)}${b.teacher ? '・' + tLabel(b.teacher) : ''}${b.isPrivate && !String(b.title || '').includes('一對一') ? '・一對一' : ''}${branches().length > 1 && b.branch ? '・' + esc(b.branch) : ''}</div></div>
       ${statusTag(b.status)}</div>
       ${showCancel ? (b.canCancel
         ? `<div style="margin-top:12px"><button class="btn danger" onclick="openCancel('${b.bookingId}')">取消${b.status === '候補' ? '候補' : '預約'}</button></div>`
         : b.canLeave
-        ? `<div style="margin-top:12px"><button class="btn warm" onclick="openLeave('${b.bookingId}')">臨時請假（不扣堂・剩 ${d.member.leaveLeft} 次）</button></div>`
-        : `<div style="margin-top:10px;font-size:12px;color:var(--muted)">已超過取消期限（上課前 ${d.settings.cancelHours} 小時）${b.status === '已預約' && !(d.member.leaveLeft > 0) ? '，本方案的臨時請假次數已用完' : ''}，如需請假請直接聯絡教室。</div>`) : ''}
+        ? `<div style="margin-top:12px"><button class="btn warm" onclick="openLeave('${b.bookingId}')">臨時請假（不扣除・剩 ${b.leaveLeft} 次）</button></div>`
+        : `<div style="margin-top:10px;font-size:12px;color:var(--muted)">已超過取消期限（上課前 ${d.settings.cancelHours} 小時）${b.status === '已預約' && !(b.leaveLeft > 0) ? '，本方案的臨時請假次數已用完' : ''}，如需請假請直接聯絡教室。</div>`) : ''}
     </div>`;
   return `<div class="section-title">即將上課</div>
     ${up.length ? up.map(b => item(b, true)).join('') : `<div class="card empty" style="padding:28px 0">還沒有預約，去課表挑一堂吧</div>`}
@@ -340,16 +346,19 @@ function mineView() {
 function planView() {
   const m = state.data.member;
   const upcoming = state.data.myBookings.filter(b => b.status === '已預約').length;
+  const today = new Date().toLocaleDateString('sv-SE');
   return `<div class="card credit-hero">
-      <small>剩餘堂數</small>
-      <div class="num">${m.credits}<span>堂</span></div>
-      <div style="font-size:13px;color:#d8d0c7">${m.expiry ? '方案到期日 ' + m.expiry : '未設定到期日'}${upcoming ? `・已預約 ${upcoming} 堂（已扣除）` : ''}</div>
+      <div class="row" style="align-items:flex-start;gap:6px">${WALLET_ORDER.map(k => { const w = wallet(m, k); return `
+        <div class="grow"><small>${WALLET_HINT[k]}</small><div class="num" style="font-size:34px">${w.balance}<span>${w.unit}</span></div>
+          <div style="font-size:11px;color:#bdb4aa;line-height:1.5">${w.expiry ? (w.expiry < today ? '已於 ' + w.expiry + ' 到期' : '到期 ' + w.expiry) : '未設定到期日'}<br>臨時請假剩 ${w.leaveLeft} 次</div></div>`; }).join('')}
+      </div>
+      ${upcoming ? `<div style="font-size:13px;color:#d8d0c7;margin-top:12px">已預約 ${upcoming} 堂課（已扣除）</div>` : ''}
     </div>
     <div class="card">
       <div class="list-item row"><span class="grow" style="color:var(--muted)">姓名</span><b>${esc(m.name)}</b></div>
       <div class="list-item row"><span class="grow" style="color:var(--muted)">手機</span><b>${esc(m.phone)}</b></div>
-      <div class="list-item row"><span class="grow" style="color:var(--muted)">取消規則</span><span>上課前 ${state.data.settings.cancelHours} 小時可取消並退堂</span></div>
-      <div class="list-item row"><span class="grow" style="color:var(--muted)">臨時請假</span><span>本方案剩 <b>${m.leaveLeft ?? 0}</b> 次（期限內請假不扣堂）</span></div>
+      <div class="list-item row"><span class="grow" style="color:var(--muted);white-space:nowrap">取消規則</span><span style="text-align:right">上課前 ${state.data.settings.cancelHours} 小時可取消並退還</span></div>
+      <div class="list-item row"><span class="grow" style="color:var(--muted);white-space:nowrap">臨時請假</span><span style="text-align:right">各方案有效期內各有次數<br><small style="color:var(--muted)">超過取消期限請假也不扣除</small></span></div>
     </div>
     <p style="color:var(--muted);font-size:13px;text-align:center">需要購買或續約方案，請直接在 LINE 聊天室留言給我們</p>`;
 }
@@ -362,7 +371,7 @@ function adminView() {
   const seg = d.isAdmin
     ? `<div class="seg" style="margin-bottom:12px">
       <button class="${sub === 'roster' ? 'on' : ''}" onclick="adminSub('roster')">點名／名單</button>
-      <button class="${sub === 'members' ? 'on' : ''}" onclick="adminSub('members')">學員堂數</button></div>`
+      <button class="${sub === 'members' ? 'on' : ''}" onclick="adminSub('members')">學員堂數／點數</button></div>`
     : `<div class="section-title" style="margin-top:4px">${esc(d.teacherName || '')} 老師的課・點名／名單</div>`;
 
   if (sub === 'members') {
@@ -373,8 +382,8 @@ function adminView() {
     return seg + `<input class="input" placeholder="搜尋姓名或電話" value="${esc(q)}" oninput="state.admin.q=this.value;render();this.focus();this.setSelectionRange(this.value.length,this.value.length)">
       <div class="card" style="margin-top:12px;padding:4px 16px">${list.map(m => `
         <div class="list-item row"><div class="grow"><b>${esc(m.name)}</b>
-          <div style="font-size:12px;color:var(--muted)">${esc(m.phone)}${m.expiry ? '・到期 ' + m.expiry : ''}・請假剩 ${m.leaveLeft ?? 0} 次</div></div>
-          <b style="font-size:17px;margin-right:6px">${m.credits}</b>
+          <div style="font-size:12px;color:var(--muted)">${esc(m.phone)}</div>
+          <div style="font-size:12px;color:var(--muted);margin-top:2px">${WALLET_ORDER.map(k => { const w = wallet(m, k); return `${k} <b style="color:var(--ink)">${w.balance}</b>${w.unit}`; }).join('・')}</div></div>
           <button class="btn ghost" onclick="openCredits('${m.userId}')">加值</button></div>`).join('') || '<div class="empty">找不到學員</div>'}
       </div>`;
   }
@@ -401,21 +410,25 @@ function sheetView() {
     const c = d.classes.find(x => x.id === s.id);
     const full = c.booked >= c.capacity;
     const m = d.member;
+    const cost = c.cost || { wallet: '一對一', unit: '堂', amount: 1 };
+    const w = wallet(m, cost.wallet);
+    const bal = w.balance;
+    const short = bal < cost.amount;
     inner = `<h2>${full ? '加入候補' : c.isPrivate ? '確認預約一對一' : '確認預約'}</h2>
       <div class="sub">${c.branch ? esc(c.branch) + '・' : ''}${md(c.date)}（${wd(c.date)}）${c.start}–${c.end}</div>
       <div class="card"><b>${esc(c.title)}</b><div style="color:var(--muted);font-size:13px">${tLabel(c.teacher)}${c.note ? '・' + esc(c.note) : ''}</div></div>
-      <div class="card row"><span class="grow">${full ? '遞補成功時扣' : '本次扣除'}</span><b>1 堂</b></div>
-      <div class="card row"><span class="grow">目前剩餘</span><b>${m.credits} 堂</b></div>
-      <p style="font-size:13px;color:var(--muted)">${full ? '有人取消時會依順序自動遞補，並透過 LINE 通知你。' : `上課前 ${d.settings.cancelHours} 小時內無法取消，也不退堂。`}</p>
-      ${!full && m.credits < 1 ? `<p style="color:var(--danger);font-size:14px">堂數不足，請先聯絡教室購買方案。</p>` : ''}
-      <button class="btn block ${full ? 'warm' : ''}" ${state.busy || (!full && m.credits < 1) ? 'disabled' : ''} onclick="book('${c.id}')">${state.busy ? '處理中…' : full ? '確定候補' : '確定預約'}</button>
+      <div class="card row"><span class="grow">${full ? '遞補成功時扣' : '本次扣除'}</span><b>${costTxt(cost)}</b></div>
+      <div class="card row"><span class="grow">目前剩餘${w.label}</span><b>${bal} ${cost.unit}</b></div>
+      <p style="font-size:13px;color:var(--muted)">${full ? '有人取消時會依順序自動遞補，並透過 LINE 通知你。' : `上課前 ${d.settings.cancelHours} 小時內無法取消，也不退還（方案內有臨時請假次數可用）。`}</p>
+      ${!full && short ? `<p style="color:var(--danger);font-size:14px">${w.label}不足，請先聯絡教室購買方案。</p>` : ''}
+      <button class="btn block ${full ? 'warm' : ''}" ${state.busy || (!full && short) ? 'disabled' : ''} onclick="book('${c.id}')">${state.busy ? '處理中…' : full ? '確定候補' : '確定預約'}</button>
       <div style="height:8px"></div><button class="btn block ghost" onclick="closeSheet()">再想想</button>`;
   }
   if (s.type === 'cancel') {
     const b = d.myBookings.find(x => x.bookingId === s.id);
     inner = `<h2>取消${b.status === '候補' ? '候補' : '預約'}？</h2>
       <div class="sub">${md(b.date)}（${wd(b.date)}）${b.start} ${esc(b.title)}</div>
-      <p style="font-size:14px">${b.status === '候補' ? '取消後會從候補名單移除。' : '取消後會退回 1 堂到你的方案。'}</p>
+      <p style="font-size:14px">${b.status === '候補' ? '取消後會從候補名單移除。' : `取消後會退回 ${costTxt(b.cost)} 到你的方案。`}</p>
       <button class="btn block danger" ${state.busy ? 'disabled' : ''} onclick="cancelBooking('${b.bookingId}')">${state.busy ? '處理中…' : '確定取消'}</button>
       <div style="height:8px"></div><button class="btn block ghost" onclick="closeSheet()">不取消</button>`;
   }
@@ -423,8 +436,8 @@ function sheetView() {
     const b = d.myBookings.find(x => x.bookingId === s.id);
     inner = `<h2>臨時請假</h2>
       <div class="sub">${md(b.date)}（${wd(b.date)}）${b.start} ${esc(b.title)}</div>
-      <div class="card row"><span class="grow">本方案臨時請假剩餘</span><b>${d.member.leaveLeft} 次</b></div>
-      <p style="font-size:14px">已超過取消期限（上課前 ${d.settings.cancelHours} 小時）。使用 1 次臨時請假，這堂課<b>不扣堂</b>，會退回 1 堂到你的方案。</p>
+      <div class="card row"><span class="grow">${wallet(d.member, (b.cost || {}).wallet || '一對一').label}方案臨時請假剩餘</span><b>${b.leaveLeft} 次</b></div>
+      <p style="font-size:14px">已超過取消期限（上課前 ${d.settings.cancelHours} 小時）。使用 1 次臨時請假，這堂課<b>不扣除</b>，會退回 ${costTxt(b.cost)} 到你的方案。</p>
       <button class="btn block warm" ${state.busy ? 'disabled' : ''} onclick="leaveBooking('${b.bookingId}')">${state.busy ? '處理中…' : '確定使用 1 次臨時請假'}</button>
       <div style="height:8px"></div><button class="btn block ghost" onclick="closeSheet()">不請假</button>`;
   }
@@ -436,7 +449,7 @@ function sheetView() {
       inner = `<h2>${esc(c.title)}</h2><div class="sub">${c.branch ? esc(c.branch) + '・' : ''}${md(c.date)}（${wd(c.date)}）${c.start}–${c.end}・${esc(c.teacher)}・${c.booked}/${c.capacity} 人</div>
         <div class="card" style="padding:4px 16px">${r.map(x => `
           <div class="list-item row"><div class="grow"><b>${esc(x.name)}</b>
-            <div style="font-size:12px;color:var(--muted)">${esc(x.phone)}・剩 ${x.credits} 堂</div></div>
+            <div style="font-size:12px;color:var(--muted)">${esc(x.phone)}・剩 ${esc(x.balanceText || '')}</div></div>
             ${x.status === '候補' ? statusTag('候補') : `<div class="seg">
               <button class="${x.status === '已出席' ? 'on' : ''}" onclick="checkin('${x.bookingId}','已出席')">出席</button>
               <button class="${x.status === '缺席' ? 'on' : ''}" onclick="checkin('${x.bookingId}','缺席')">缺席</button></div>`}
@@ -447,13 +460,28 @@ function sheetView() {
   }
   if (s.type === 'credits') {
     const m = state.admin.members.find(x => x.userId === s.id);
-    inner = `<h2>為 ${esc(m.name)} 加值</h2><div class="sub">目前剩餘 ${m.credits} 堂${m.expiry ? '・到期 ' + m.expiry : ''}</div>
-      <label>增加堂數（扣除請輸入負數）</label>
-      <div class="row" style="gap:6px;margin-bottom:6px">${[1, 5, 10, 20].map(n => `<button class="btn ghost" onclick="document.getElementById('cAmt').value=${n}">+${n}</button>`).join('')}</div>
-      <input class="input" id="cAmt" type="number" inputmode="numeric" value="10">
-      <label>方案到期日（不改可留空）</label><input class="input" id="cExp" type="date" value="${esc(m.expiry || '')}">
-      <div style="font-size:12px;color:var(--muted);margin-top:6px">加值並改成新的到期日＝新方案，臨時請假次數會重設（目前剩 ${m.leaveLeft ?? 0} 次）</div>
-      <label>備註</label><input class="input" id="cNote" placeholder="例：購買 10 堂方案">
+    const plans = d.plans || [];
+    const plan = s.plan != null ? plans[s.plan] : null;
+    const wk = plan ? plan.wallet : (s.wallet || '一對一');
+    const w = wallet(m, wk);
+    const quick = wk === '點數' ? [5, 20, 50, 100] : [1, 5, 10, 20];
+    const amt = plan ? plan.amount : (s.amount ?? quick[2]);
+    const exp = plan ? addDaysStr(plan.days) : (s.expiry ?? w.expiry ?? '');
+    inner = `<h2>為 ${esc(m.name)} 加值</h2>
+      <div class="sub">${WALLET_ORDER.map(k => { const x = wallet(m, k); return `${k} ${x.balance}${x.unit}${x.expiry ? '（到期 ' + x.expiry + '）' : ''}`; }).join('・')}</div>
+      ${plans.length ? `<label>選擇方案</label>
+      <select class="input" onchange="pickPlan(this.value)">
+        <option value="">自訂（手動輸入）</option>
+        ${WALLET_ORDER.map(k => `<optgroup label="${WALLET_HINT[k]}">${plans.map((p, i) => p.wallet === k ? `<option value="${i}" ${s.plan === i ? 'selected' : ''}>${esc(p.name)}${p.price ? '・$' + esc(p.price) : ''}</option>` : '').join('')}</optgroup>`).join('')}
+      </select>` : ''}
+      <label>加值項目</label>
+      <div class="seg branch">${WALLET_ORDER.map(k => `<button class="${k === wk ? 'on' : ''}" ${plan ? 'disabled' : ''} onclick="state.sheet.wallet='${k}';state.sheet.amount=null;state.sheet.expiry=null;render()">${WALLET_HINT[k]}</button>`).join('')}</div>
+      <label>增加${w.label}（扣除請輸入負數）</label>
+      ${plan ? '' : `<div class="row" style="gap:6px;margin-bottom:6px">${quick.map(n => `<button class="btn ghost" onclick="document.getElementById('cAmt').value=${n}">+${n}</button>`).join('')}</div>`}
+      <input class="input" id="cAmt" type="number" inputmode="numeric" value="${amt}">
+      <label>${w.label}到期日${plan ? `（今天起 ${plan.days} 天）` : '（不改可留空）'}</label><input class="input" id="cExp" type="date" value="${esc(exp || '')}">
+      <div style="font-size:12px;color:var(--muted);margin-top:6px">加值並改成新的到期日＝新方案，${w.label}的臨時請假次數會重設（目前剩 ${w.leaveLeft} 次）</div>
+      <label>備註</label><input class="input" id="cNote" value="${plan ? esc(plan.name) : ''}" placeholder="例：購買 10 堂方案">
       <div style="height:18px"></div>
       <button class="btn block" ${state.busy ? 'disabled' : ''} onclick="addCredits('${m.userId}')">${state.busy ? '處理中…' : '確認加值'}</button>
       <div style="height:8px"></div><button class="btn block ghost" onclick="closeSheet()">取消</button>`;
@@ -472,11 +500,12 @@ function leaveBooking(id) {
   run(async () => {
     const r = await api('cancel', { bookingId: id, useLeave: true });
     state.sheet = null; await reload();
-    toast(`已請假，不扣堂（剩 ${r.leaveLeft} 次）`);
+    toast(`已請假，不扣除（剩 ${r.leaveLeft} 次）`);
   });
 }
 function adminSub(s) { state.admin.sub = s; if (s === 'members') state.admin.members = null; render(); }
 function openCredits(id) { state.sheet = { type: 'credits', id }; render(); }
+function pickPlan(v) { state.sheet.plan = v === '' ? null : Number(v); render(); }
 
 function register() {
   const name = document.getElementById('rName').value, phone = document.getElementById('rPhone').value;
@@ -505,7 +534,7 @@ function checkin(bookingId, status) {
 }
 function cancelClass(id) {
   if (!confirmTwice()) return;
-  run(async () => { const r = await api('admin.cancelClass', { classId: id }); state.sheet = null; await reload(); toast(`已取消，退回 ${r.refunded} 人的堂數`); });
+  run(async () => { const r = await api('admin.cancelClass', { classId: id }); state.sheet = null; await reload(); toast(`已取消，已退還 ${r.refunded} 人的堂數／點數`); });
 }
 function confirmTwice() {
   const b = event && event.target;
@@ -521,7 +550,9 @@ function addCredits(userId) {
   const expiry = document.getElementById('cExp').value;
   const note = document.getElementById('cNote').value;
   run(async () => {
-    await api('admin.addCredits', { userId, amount, expiry, note });
+    const s = state.sheet || {};
+    const plan = s.plan != null ? (state.data.plans || [])[s.plan] : null;
+    await api('admin.addCredits', { userId, amount, expiry, note, wallet: plan ? plan.wallet : (s.wallet || '一對一') });
     state.sheet = null; state.admin.members = await api('admin.members');
     await reload();
   }, '加值完成，已通知學員');
@@ -533,19 +564,22 @@ const Demo = (() => {
   const dstr = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
   const classes = [], bookings = [];
   const base = new Date();
-  const tpl = [['09:00', '10:00', '核心床 Reformer 入門', 'Amy', 4], ['12:30', '13:20', '墊上核心', 'Joy', 8], ['19:30', '20:30', '核心床 Reformer 進階', 'Amy', 4]];
+  const tpl = [['09:00', '09:55', '精緻小班', 'Mia', 4], ['12:30', '13:25', '專屬一對二', 'Joy', 2], ['19:30', '20:25', '精緻小班', '忞萱', 4]];
+  const costOf = t => t.includes('小班') ? { wallet: '點數', unit: '點', amount: 5 } : t.includes('一對二') ? { wallet: '一對二', unit: '堂', amount: 1 } : { wallet: '一對一', unit: '堂', amount: 1 };
+  const W = (a, b, c) => ({ '一對一': { label: '一對一堂數', unit: '堂', balance: a, expiry: '', leaveLeft: 2 }, '一對二': { label: '一對二堂數', unit: '堂', balance: b, expiry: '', leaveLeft: 2 }, '點數': { label: '點數', unit: '點', balance: c, expiry: '', leaveLeft: 2 } });
   for (let i = 1; i <= 7; i++) {
     const d = new Date(base); d.setDate(d.getDate() + i);
-    tpl.forEach((t, j) => classes.push({ id: `c${i}${j}`, date: dstr(d), start: t[0], end: t[1], title: t[2], teacher: t[3], capacity: t[4], booked: (i * 3 + j * 2) % (t[4] + 1), status: '開放', note: '', waitCount: 0, branch: j === 1 ? '星光館' : '光明館' }));
+    tpl.forEach((t, j) => classes.push({ id: `c${i}${j}`, date: dstr(d), start: t[0], end: t[1], title: t[2], teacher: t[3], capacity: t[4], booked: (i * 3 + j * 2) % (t[4] + 1), status: '開啟', note: '', waitCount: 0, branch: j === 1 ? '星光館' : '光明館', cost: costOf(t[2]) }));
   }
   classes[2].booked = 4; classes[2].waitCount = 2;
-  [['10:30', '11:30'], ['15:00', '16:00']].forEach((t, k) => classes.push({ id: 'p' + k, date: classes[0].date, start: t[0], end: t[1], title: '一對一私人課', teacher: 'Joy', capacity: 1, booked: 0, status: '開放', note: '', waitCount: 0, isPrivate: true, branch: '星光館' }));
+  [['10:30', '11:30'], ['15:00', '16:00']].forEach((t, k) => classes.push({ id: 'p' + k, date: classes[0].date, start: t[0], end: t[1], title: '專屬一對一', teacher: 'Joy', capacity: 1, booked: 0, status: '開放', note: '', waitCount: 0, isPrivate: true, branch: '星光館', cost: costOf('專屬一對一') }));
   classes.sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start));
-  const member = { userId: 'me', name: '王小美', phone: '0912345678', credits: 8, leaveLeft: 2, expiry: dstr(new Date(base.getFullYear(), base.getMonth() + 3, base.getDate())) };
-  const members = [member, { userId: 'm2', name: '林怡君', phone: '0922333444', credits: 3, expiry: '' }, { userId: 'm3', name: '陳佩珊', phone: '0933555666', credits: 12, expiry: '' }];
+  const member = { userId: 'me', name: '王小美', phone: '0912345678', wallets: W(8, 5, 30) };
+  member.wallets['一對一'].expiry = dstr(new Date(base.getFullYear(), base.getMonth() + 6, base.getDate()));
+  const members = [member, { userId: 'm2', name: '林怡君', phone: '0922333444', wallets: W(3, 10, 0) }, { userId: 'm3', name: '陳佩珊', phone: '0933555666', wallets: W(0, 0, 53) }];
   bookings.push({ bookingId: 'b0', classId: 'c11', status: '已預約' });
   classes.find(c => c.id === 'c11').booked++;
-  member.credits--;
+  { const c0 = classes.find(c => c.id === 'c11'); member.wallets[c0.cost.wallet].balance -= c0.cost.amount; }
   let registered = !new URLSearchParams(location.search).has('new');
   const wait = ms => new Promise(r => setTimeout(r, ms));
 
@@ -559,9 +593,10 @@ const Demo = (() => {
         return { ...c, myStatus: b ? b.status : null, myBookingId: b ? b.bookingId : null, waitPosition: b && b.status === '候補' ? c.waitCount : undefined };
       }),
       manageClasses: classes.map(c => ({ ...c })),
+      plans: [{ name: '50點方案(加贈3點)', wallet: '點數', amount: 53, days: 90, price: '14250' }, { name: '初探體驗專案(8加贈2堂)', wallet: '一對一', amount: 10, days: 180, price: '20800' }, { name: '雙人攜手專案(9加贈1堂)', wallet: '一對二', amount: 10, days: 180, price: '30000' }],
       myBookings: bookings.filter(b => b.status !== '已取消').map(b => {
         const c = classes.find(x => x.id === b.classId);
-        return { bookingId: b.bookingId, status: b.status, classId: c.id, date: c.date, start: c.start, end: c.end, title: c.title, teacher: c.teacher, branch: c.branch, canCancel: c.date !== classes[0].date, canLeave: c.date === classes[0].date && b.status === '已預約' && member.leaveLeft > 0 };
+        return { bookingId: b.bookingId, status: b.status, classId: c.id, date: c.date, start: c.start, end: c.end, title: c.title, teacher: c.teacher, branch: c.branch, cost: c.cost, canCancel: c.date !== classes[0].date, canLeave: c.date === classes[0].date && b.status === '已預約' && member.wallets[c.cost.wallet].leaveLeft > 0, leaveLeft: member.wallets[c.cost.wallet].leaveLeft };
       }).sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start)),
       settings: { studioName: 'Joy Space Pilates', cancelHours: 24, branches: ['光明館', '星光館'], notice: '12/24–12/26 聖誕假期暫停課程' }
     };
@@ -573,21 +608,23 @@ const Demo = (() => {
     if (action === 'book') {
       const c = classes.find(x => x.id === p.classId);
       if (c.booked >= c.capacity) { c.waitCount++; bookings.push({ bookingId: 'b' + Date.now(), classId: c.id, status: '候補' }); return { status: '候補', waitPosition: c.waitCount }; }
-      if (member.credits < 1) throw new Error('剩餘堂數不足，請先購買課程方案');
-      c.booked++; member.credits--; bookings.push({ bookingId: 'b' + Date.now(), classId: c.id, status: '已預約' });
-      return { status: '已預約', credits: member.credits };
+      const w = member.wallets[c.cost.wallet];
+      if (w.balance < c.cost.amount) throw new Error('剩餘' + w.label + '不足，請先購買方案');
+      c.booked++; w.balance -= c.cost.amount; bookings.push({ bookingId: 'b' + Date.now(), classId: c.id, status: '已預約' });
+      return { status: '已預約', balance: w.balance };
     }
     if (action === 'cancel') {
       const b = bookings.find(x => x.bookingId === p.bookingId), c = classes.find(x => x.id === b.classId);
-      if (b.status === '已預約') { c.booked--; member.credits++; } else c.waitCount--;
-      if (p.useLeave) member.leaveLeft--;
-      b.status = '已取消'; return { leaveLeft: member.leaveLeft };
+      const w = member.wallets[c.cost.wallet];
+      if (b.status === '已預約') { c.booked--; w.balance += c.cost.amount; } else c.waitCount--;
+      if (p.useLeave) w.leaveLeft--;
+      b.status = '已取消'; return { leaveLeft: w.leaveLeft };
     }
     if (action === 'admin.roster') {
       const c = classes.find(x => x.id === p.classId);
       const names = ['林怡君', '陳佩珊', '張雅婷', '黃思妤', '吳佳穎', '劉家瑜', '蔡宜蓁', '鄭心怡'];
-      const roster = Array.from({ length: c.booked }, (_, i) => ({ bookingId: c.id + 'r' + i, name: names[i % 8], phone: '09' + (12000000 + i * 1111111), credits: 3 + i, status: '已預約' }));
-      for (let i = 0; i < c.waitCount; i++) roster.push({ bookingId: c.id + 'w' + i, name: names[(i + 5) % 8], phone: '0955' + (100000 + i), credits: 2, status: '候補' });
+      const roster = Array.from({ length: c.booked }, (_, i) => ({ bookingId: c.id + 'r' + i, name: names[i % 8], phone: '09' + (12000000 + i * 1111111), balanceText: (3 + i) + ' ' + costTxt(c.cost), status: '已預約' }));
+      for (let i = 0; i < c.waitCount; i++) roster.push({ bookingId: c.id + 'w' + i, name: names[(i + 5) % 8], phone: '0955' + (100000 + i), balanceText: '2 ' + c.cost.unit, status: '候補' });
       return { cls: c, roster };
     }
     if (action === 'admin.checkin') return {};
@@ -595,7 +632,7 @@ const Demo = (() => {
     if (action === 'admin.addCredits') {
       const m = members.find(x => x.userId === p.userId);
       if (!Math.round(p.amount)) throw new Error('請輸入堂數');
-      m.credits += Math.round(p.amount); if (p.expiry) m.expiry = p.expiry; return { credits: m.credits };
+      const w = m.wallets[p.wallet || '一對一']; w.balance += Math.round(p.amount); if (p.expiry) w.expiry = p.expiry; return { balance: w.balance };
     }
     if (action === 'admin.cancelClass') { const c = classes.find(x => x.id === p.classId); const n = c.booked; c.status = '取消'; c.booked = 0; return { refunded: n }; }
     throw new Error('未知操作');
