@@ -109,6 +109,7 @@
   .toast.err { background: var(--danger); }
 
   .loading { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 70vh; color: var(--muted); gap: 14px; }
+  .load-hint { font-size: 13px; text-align: center; max-width: 260px; line-height: 1.6; }
   .spinner { width: 28px; height: 28px; border: 3px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
 
@@ -123,7 +124,11 @@
 </style>
 </head>
 <body>
-<div id="app"><div class="loading"><div class="spinner"></div>載入中…</div></div>
+<div id="app"><div class="loading">
+  <div class="spinner"></div>
+  <b style="color:var(--ink);font-weight:500">你快在運動的路上了 🏃‍♀️</b>
+  <span id="loadHint" class="load-hint">第一次開啟需要 10～20 秒<br>先跟著深呼吸一下吧～</span>
+</div></div>
 
 <script>
 /* ========= 只需要改這兩行 ========= */
@@ -144,6 +149,7 @@ const state = {
 /* ---------- API ---------- */
 async function api(action, payload) {
   if (DEMO) return Demo.call(action, payload || {});
+  if (!liffReady) throw new Error('正在更新最新課表，請等一下下再按 🧘‍♀️');
   const idToken = liff.getIDToken();
   const res = await fetch(API_URL, {
     method: 'POST',
@@ -155,22 +161,66 @@ async function api(action, payload) {
   return json.data;
 }
 
+/* 等待越久，提示換一句，讓學員知道系統還在動 */
+const LOAD_HINTS = [
+  [6000, '正在調整核心床… 🧘‍♀️'],
+  [12000, '吸氣～吐氣～課表馬上就到'],
+  [20000, '老師正在暖身中，再等一下下就好 💪'],
+  [35000, '網路好像有點喘不過氣 😮‍💨 關掉頁面再重新打開試試看吧']
+];
+const loadTimers = LOAD_HINTS.map(([ms, text]) => setTimeout(() => {
+  const el = document.getElementById('loadHint'); if (el) el.textContent = text;
+}, ms));
+function stopLoadHints() { loadTimers.forEach(clearTimeout); }
+
 async function boot() {
+  const hadCache = showCached();
   try {
     if (!DEMO) {
       await liff.init({ liffId: LIFF_ID });
+      liffReady = true;
       if (!liff.isLoggedIn()) { liff.login({ redirectUri: location.href }); return; }
     }
     await reload();
+    stopLoadHints();
   } catch (e) {
+    stopLoadHints();
+    if (hadCache) { state.stale = false; state.offline = e.message; render(); return; }
     document.getElementById('app').innerHTML =
       `<div class="loading"><b style="color:var(--ink)">無法載入</b><span>${esc(e.message)}</span>
        <button class="btn" onclick="location.reload()">重新整理</button></div>`;
   }
 }
 
+/* 上次的課表先存在手機裡：下次打開先秀出來，同時在背景更新成最新資料 */
+let liffReady = false;
+const CACHE_KEY = 'jsp.init.v1';
+function saveCache(data) { try { if (!DEMO) localStorage.setItem(CACHE_KEY, JSON.stringify({ at: Date.now(), data })); } catch (e) {} }
+function loadCache() {
+  try {
+    const x = JSON.parse(localStorage.getItem(CACHE_KEY) || 'null');
+    return x && x.data && Date.now() - x.at < 7 * 86400000 ? x.data : null; // 超過 7 天的不用
+  } catch (e) { return null; }
+}
+function showCached() {
+  if (DEMO) return false;
+  const cached = loadCache();
+  if (!cached) return false;
+  stopLoadHints();
+  state.stale = true;
+  applyData(cached);
+  return true;
+}
+
 async function reload() {
-  state.data = await api('init');
+  const data = await api('init');
+  state.stale = false;
+  saveCache(data);
+  applyData(data);
+}
+
+function applyData(data) {
+  state.data = data;
   const brs = branches();
   if (brs.length && !brs.includes(state.branch)) state.branch = brs[0];
   const days = dayList();
@@ -189,7 +239,8 @@ function wd(d) { return WD[new Date(d + 'T12:00:00').getDay()]; }
 function md(d) { return Number(d.slice(5, 7)) + '/' + Number(d.slice(8)); }
 function branches() { return (state.data.settings && state.data.settings.branches) || []; }
 function inBranch(c) { return branches().length < 2 || !state.branch || c.branch === state.branch; }
-function dayList() { return [...new Set(state.data.classes.filter(inBranch).map(c => c.date))]; }
+function visibleClass(c) { return !(c.canWait === false && !c.myStatus && c.booked >= c.capacity); } // 訂滿的一對一／一對二不顯示
+function dayList() { return [...new Set(state.data.classes.filter(c => inBranch(c) && visibleClass(c)).map(c => c.date))]; }
 function manageClasses() {
   const all = state.data.manageClasses || state.data.classes;
   const b = state.admin.branch;
@@ -218,9 +269,10 @@ const WALLET_HINT = { '一對一': '專屬一對一', '一對二': '專屬一對
 function wallet(m, w) { return (m && m.wallets && m.wallets[w]) || { label: w, unit: w === '點數' ? '點' : '堂', balance: 0, expiry: '', leaveLeft: 0 }; }
 function costTxt(cost) { cost = cost || { wallet: '一對一', unit: '堂', amount: 1 }; return cost.amount + ' ' + cost.unit + (cost.wallet === '點數' ? '' : '（' + cost.wallet + '）'); }
 function addDaysStr(n) { const d = new Date(); d.setDate(d.getDate() + n); return d.toLocaleDateString('sv-SE'); }
+function teacherOf(c) { return c && String(c.title || '').includes('小班') ? '' : tLabel(c && c.teacher); }
 function tLabel(t) { return !t ? '' : t === '不指定' ? '不指定老師' : esc(t) + ' 老師'; }
 // 課程名稱已經寫明「專屬一對一」，所以不再另外加標籤；名稱沒寫到的一對一課才補上
-function pvTag(c) { return c.isPrivate && !String(c.title || '').includes('一對一') ? '<span class="tag pv">一對一</span>' : ''; }
+function pvTag(c) { return c.isPrivate && !/一對[一二]/.test(String(c.title || '')) ? '<span class="tag pv">一對一</span>' : ''; }
 function toast(msg, err) {
   document.querySelectorAll('.toast').forEach(t => t.remove());
   const t = document.createElement('div');
@@ -229,6 +281,8 @@ function toast(msg, err) {
 }
 async function run(fn, okMsg) {
   if (state.busy) return;
+  if (state.stale) { toast('正在更新最新課表，請等一下下再按 🧘‍♀️'); return; }
+  if (state.offline) { toast('目前連不上系統，請關閉頁面後重新開啟', true); return; }
   state.busy = true; render();
   try { await fn(); if (okMsg) toast(okMsg); }
   catch (e) { toast(e.message, true); }
@@ -274,7 +328,9 @@ function logoFooter() {
 
 function header() {
   const d = state.data;
-  return `<header>
+  const bar = state.stale ? `<div class="notice" style="background:var(--accent-soft);color:var(--accent-dark)">正在更新最新課表…</div>`
+    : state.offline ? `<div class="notice" style="background:var(--danger-soft);color:var(--danger)">目前連不上系統，看到的是上次的課表。請關閉頁面後重新開啟</div>` : '';
+  return bar + `<header>
       <div class="brand"><small>CLASS BOOKING</small><b>${esc(d.settings.studioName)}</b></div>
       ${d.profile.pictureUrl ? `<img src="${esc(d.profile.pictureUrl)}" alt="">` : ''}
     </header>
@@ -302,19 +358,20 @@ function classesView() {
   const strip = days.map(x => `<button class="day ${x === state.day ? 'on' : ''}" onclick="pickDay('${x}')">
       <small>${wd(x)}</small><b>${Number(x.slice(8))}</b><span class="dot ${mineDays.has(x) ? '' : 'none'}"></span></button>`).join('');
 
-  const list = d.classes.filter(c => c.date === state.day && inBranch(c)).map(c => {
+  const list = d.classes.filter(c => c.date === state.day && inBranch(c) && !(c.canWait === false && !c.myStatus && c.booked >= c.capacity)).map(c => {
     const full = c.booked >= c.capacity;
     let action;
     if (c.status === '取消') action = `<span class="tag off">已取消</span>`;
     else if (c.myStatus === '候補') action = `<span class="tag wait">候補第 ${c.waitPosition} 位</span>`;
     else if (c.myStatus) action = statusTag(c.myStatus);
+    else if (full && !c.canWait) action = `<span class="tag off">已被預約</span>`;
     else if (full) action = `<button class="btn warm" onclick="openBook('${c.id}')">候補</button>`;
     else action = `<button class="btn" onclick="openBook('${c.id}')">預約</button>`;
     const left = Math.max(0, c.capacity - c.booked);
     return `<div class="card cls">
         <div class="time"><b>${c.start}</b><small>${c.end}</small></div>
         <div class="info"><h3>${esc(c.title)}${pvTag(c)}</h3>
-          <p>${[tLabel(c.teacher), c.isPrivate ? (full ? (c.waitCount ? `已被預約・${c.waitCount} 人候補` : '已被預約') : '') : full ? (c.waitCount ? `額滿・${c.waitCount} 人候補` : '額滿') : `剩 ${left} 位`].filter(Boolean).join('・')}</p>
+          <p>${[teacherOf(c), !c.canWait ? (full ? (c.myStatus ? '' : '已被預約') : (c.capacity > 1 ? `剩 ${left} 位` : '')) : full ? (c.waitCount ? `額滿・${c.waitCount} 人候補` : '額滿') : `剩 ${left} 位`].filter(Boolean).join('・')}</p>
           ${c.status !== '取消' && !c.isPrivate ? seats(c) : ''}</div>
         ${action}</div>`;
   }).join('');
@@ -330,7 +387,7 @@ function mineView() {
   const past = d.myBookings.filter(b => !up.includes(b)).reverse();
   const item = (b, showCancel) => `<div class="card"><div class="row">
       <div class="grow"><b>${md(b.date)}（${wd(b.date)}）${b.start}</b>
-        <div style="color:var(--muted);font-size:13px">${esc(b.title)}${b.teacher ? '・' + tLabel(b.teacher) : ''}${b.isPrivate && !String(b.title || '').includes('一對一') ? '・一對一' : ''}${branches().length > 1 && b.branch ? '・' + esc(b.branch) : ''}</div></div>
+        <div style="color:var(--muted);font-size:13px">${esc(b.title)}${teacherOf(b) ? '・' + teacherOf(b) : ''}${b.isPrivate && !/一對[一二]/.test(String(b.title || '')) ? '・一對一' : ''}${branches().length > 1 && b.branch ? '・' + esc(b.branch) : ''}</div></div>
       ${statusTag(b.status)}</div>
       ${showCancel ? (b.canCancel
         ? `<div style="margin-top:12px"><button class="btn danger" onclick="openCancel('${b.bookingId}')">取消${b.status === '候補' ? '候補' : '預約'}</button></div>`
@@ -367,12 +424,16 @@ function planView() {
 function adminView() {
   const d = state.data;
   const days = manageDayList();
-  const sub = d.isAdmin ? (state.admin.sub || 'roster') : 'roster';
-  const seg = d.isAdmin
-    ? `<div class="seg" style="margin-bottom:12px">
-      <button class="${sub === 'roster' ? 'on' : ''}" onclick="adminSub('roster')">點名／名單</button>
-      <button class="${sub === 'members' ? 'on' : ''}" onclick="adminSub('members')">學員堂數／點數</button></div>`
-    : `<div class="section-title" style="margin-top:4px">${esc(d.teacherName || '')} 老師的課・點名／名單</div>`;
+  let sub = state.admin.sub || 'roster';
+  if (sub === 'members' && !d.isAdmin) sub = 'roster';
+  const subs = [['roster', '點名／名單'], ['booked', '我的預約'], ['schedule', '我要排課']];
+  if (d.isAdmin) subs.push(['members', '學員堂數']);
+  const seg = `<div class="seg" style="margin-bottom:12px;flex-wrap:wrap">${subs.map(([k, t]) =>
+      `<button style="flex:1" class="${sub === k ? 'on' : ''}" onclick="adminSub('${k}')">${t}</button>`).join('')}</div>`
+    + (!d.isAdmin && d.teacherName ? `<div class="section-title" style="margin-top:0">${esc(d.teacherName)} 老師</div>` : '');
+
+  if (sub === 'booked') return seg + bookedView();
+  if (sub === 'schedule') return seg + scheduleView();
 
   if (sub === 'members') {
     const ms = state.admin.members;
@@ -402,6 +463,97 @@ function adminView() {
     <p style="color:var(--muted);font-size:12px;text-align:center">${d.isAdmin ? '新增或修改課程請直接編輯 Google 試算表的「課表」分頁；名額填 1 就是一對一空檔' : '可查看過去 7 天到未來的課，方便補點名'}</p>`;
 }
 
+/* ---------- 我的預約：已被學員選擇的課 ---------- */
+function bookedView() {
+  const d = state.data;
+  const today = new Date().toLocaleDateString('sv-SE');
+  const list = (d.manageClasses || []).filter(c => c.date >= today && c.booked > 0 && c.status !== '取消');
+  if (!list.length) return `<div class="empty">目前還沒有學員預約${d.isAdmin ? '' : '你的'}課</div>`;
+  let lastDate = '';
+  return list.map(c => {
+    const head = c.date !== lastDate ? `<div class="section-title">${md(c.date)}（${wd(c.date)}）</div>` : '';
+    lastDate = c.date;
+    return head + `<div class="card cls" onclick="openRoster('${c.id}')" style="cursor:pointer">
+        <div class="time"><b>${c.start}</b><small>${c.end}</small></div>
+        <div class="info"><h3>${esc(c.title)}${brTag(c)}</h3><p>${d.isAdmin ? esc(c.teacher) + '・' : ''}已預約 ${c.booked}/${c.capacity}${c.waitCount ? `・候補 ${c.waitCount}` : ''}</p></div>
+        <span style="color:var(--muted)">›</span></div>`;
+  }).join('') + `<p style="color:var(--muted);font-size:12px;text-align:center">點課程可以看名單、點名</p>`;
+}
+
+/* ---------- 我要排課：一週的時段表 ---------- */
+function mondayOf(dstr) {
+  const x = new Date(dstr + 'T12:00:00'); const k = (x.getDay() + 6) % 7; x.setDate(x.getDate() - k);
+  return x.toLocaleDateString('sv-SE');
+}
+function shiftDate(dstr, n) { const x = new Date(dstr + 'T12:00:00'); x.setDate(x.getDate() + n); return x.toLocaleDateString('sv-SE'); }
+function scheduleView() {
+  const d = state.data;
+  const sc = state.admin.sched || (state.admin.sched = { from: mondayOf(new Date().toLocaleDateString('sv-SE')), day: new Date().toLocaleDateString('sv-SE'), teacher: d.isAdmin ? '' : d.teacherName, data: null });
+  if (!d.isAdmin && !d.teacherName) return `<div class="empty">你的帳號還沒登記在「老師」分頁，請管理者先幫你加上</div>`;
+  if (!sc.data || sc.data.from !== sc.from || (d.isAdmin && sc.data.teacher !== sc.teacher)) {
+    if (!sc.loading) loadWeek();
+    return `<div class="empty">載入時段中…</div>`;
+  }
+  const w = sc.data;
+  const today = new Date().toLocaleDateString('sv-SE');
+  const days = Array.from({ length: 7 }, (_, i) => shiftDate(sc.from, i));
+  if (!days.includes(sc.day)) sc.day = days.find(x => x >= today) || days[0];
+  const teacherPick = d.isAdmin ? `<label style="margin-top:0">幫哪位老師排課</label>
+      <select class="input" style="margin-bottom:10px" onchange="state.admin.sched.teacher=this.value;state.admin.sched.data=null;render()">
+        <option value="">請選擇老師</option>${w.teachers.map(t => `<option ${t === sc.teacher ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>` : '';
+  if (d.isAdmin && !sc.teacher) return teacherPick + `<div class="empty">先選一位老師，就會出現他的時段表</div>`;
+  const nav = `<div class="row" style="margin-bottom:8px">
+      <button class="btn ghost" onclick="weekShift(-7)" ${sc.from <= mondayOf(today) ? 'disabled' : ''}>‹ 上一週</button>
+      <div class="grow" style="text-align:center;font-weight:500">${md(days[0])} – ${md(days[6])}</div>
+      <button class="btn ghost" onclick="weekShift(7)">下一週 ›</button></div>`;
+  const strip = days.map(x => {
+    const n = w.classes.filter(c => c.date === x && c.status !== '取消').length;
+    return `<button class="day ${x === sc.day ? 'on' : ''}" onclick="state.admin.sched.day='${x}';render()" ${x < today ? 'style="opacity:.45"' : ''}>
+      <small>${wd(x)}</small><b>${Number(x.slice(8))}</b><span class="dot ${n ? '' : 'none'}"></span></button>`;
+  }).join('');
+  const now = new Date();
+  const slots = w.slots.map(t => {
+    const c = w.classes.find(x => x.date === sc.day && x.start === t && x.status !== '取消');
+    const past = new Date(sc.day + 'T' + t + ':00') <= now;
+    const end = (() => { const [h, m] = t.split(':').map(Number); const e = h * 60 + m + w.minutes; return String(Math.floor(e / 60)).padStart(2, '0') + ':' + String(e % 60).padStart(2, '0'); })();
+    if (c) return `<div class="card cls">
+        <div class="time"><b>${t}</b><small>${c.end || end}</small></div>
+        <div class="info"><h3>${esc(c.title)}${brTag(c)}</h3><p>${c.status === '關閉' ? '未開放・' : ''}已預約 ${c.booked}/${c.capacity}</p></div>
+        ${c.booked > 0 ? `<button class="btn ghost" onclick="openRoster('${c.id}')">名單</button>`
+          : past ? '' : `<button class="btn danger" onclick="removeSlot('${c.id}')">撤掉</button>`}</div>`;
+    return `<div class="card cls" style="${past ? 'opacity:.45' : ''}">
+        <div class="time"><b>${t}</b><small>${end}</small></div>
+        <div class="info"><p>${past ? '已過' : '空檔'}</p></div>
+        ${past ? '' : `<button class="btn" onclick="openSlot('${sc.day}','${t}')">＋ 排課</button>`}</div>`;
+  }).join('');
+  return teacherPick + nav + `<div class="days">${strip}</div>
+    <div class="section-title">${md(sc.day)}（${wd(sc.day)}）・每堂 ${w.minutes} 分鐘</div>${slots}
+    <p style="color:var(--muted);font-size:12px;text-align:center">排好的課學員馬上看得到；還沒人預約的課可以撤掉</p>`;
+}
+async function loadWeek() {
+  const sc = state.admin.sched; sc.loading = true;
+  try { sc.data = await api('admin.week', { from: sc.from, teacher: sc.teacher }); }
+  catch (e) { toast(e.message, true); }
+  finally { sc.loading = false; render(); }
+}
+function weekShift(n) { const sc = state.admin.sched; sc.from = shiftDate(sc.from, n); sc.day = sc.from; sc.data = null; render(); }
+function openSlot(date, start) {
+  const w = state.admin.sched.data;
+  state.sheet = { type: 'slot', date, start, title: (w.titles || [])[0] || '', branch: (w.branches || [])[0] || '' };
+  render();
+}
+function saveSlot() {
+  const s = state.sheet, sc = state.admin.sched;
+  run(async () => {
+    await api('admin.addClass', { date: s.date, start: s.start, title: s.title, branch: s.branch, teacher: sc.teacher });
+    state.sheet = null; sc.data = null; await reload();
+  }, '排好了！學員現在就看得到這堂課');
+}
+function removeSlot(id) {
+  if (!confirmTwice()) return;
+  run(async () => { await api('admin.removeClass', { classId: id }); state.admin.sched.data = null; await reload(); }, '已撤掉這個時段');
+}
+
 /* ---------- 底部彈窗 ---------- */
 function sheetView() {
   const s = state.sheet, d = state.data;
@@ -416,13 +568,15 @@ function sheetView() {
     const short = bal < cost.amount;
     inner = `<h2>${full ? '加入候補' : c.isPrivate ? '確認預約一對一' : '確認預約'}</h2>
       <div class="sub">${c.branch ? esc(c.branch) + '・' : ''}${md(c.date)}（${wd(c.date)}）${c.start}–${c.end}</div>
-      <div class="card"><b>${esc(c.title)}</b><div style="color:var(--muted);font-size:13px">${tLabel(c.teacher)}${c.note ? '・' + esc(c.note) : ''}</div></div>
+      <div class="card"><b>${esc(c.title)}</b><div style="color:var(--muted);font-size:13px">${teacherOf(c)}${c.note ? '・' + esc(c.note) : ''}</div></div>
+      ${String(c.title).includes('一對二') ? `<p style="font-size:13px;color:var(--muted);margin:0 0 10px">一對二是兩人同行，由你預約一次就好，同行夥伴不用再預約</p>` : ''}
       <div class="card row"><span class="grow">${full ? '遞補成功時扣' : '本次扣除'}</span><b>${costTxt(cost)}</b></div>
       <div class="card row"><span class="grow">目前剩餘${w.label}</span><b>${bal} ${cost.unit}</b></div>
       <p style="font-size:13px;color:var(--muted)">${full ? '有人取消時會依順序自動遞補，並透過 LINE 通知你。' : `上課前 ${d.settings.cancelHours} 小時內無法取消，也不退還（方案內有臨時請假次數可用）。`}</p>
       ${!full && short ? `<p style="color:var(--danger);font-size:14px">${w.label}不足，請先聯絡教室購買方案。</p>` : ''}
-      <button class="btn block ${full ? 'warm' : ''}" ${state.busy || (!full && short) ? 'disabled' : ''} onclick="book('${c.id}')">${state.busy ? '處理中…' : full ? '確定候補' : '確定預約'}</button>
-      <div style="height:8px"></div><button class="btn block ghost" onclick="closeSheet()">再想想</button>`;
+      <button class="btn block ${full ? 'warm' : ''}" ${state.busy || (!full && short) ? 'disabled' : ''} onclick="book('${c.id}')">${state.busy ? (full ? '幫你排隊中… 🧘‍♀️' : '幫你保留位置中… 🧘‍♀️') : full ? '確定候補' : '確定預約'}</button>
+      ${state.busy ? `<p id="busyHint" class="load-hint" style="margin:10px auto 0;color:var(--muted)">${full ? WAIT_HINTS[0] : BOOK_HINTS[0]}</p>` : ''}
+      <div style="height:8px"></div><button class="btn block ghost" ${state.busy ? 'disabled' : ''} onclick="closeSheet()">再想想</button>`;
   }
   if (s.type === 'cancel') {
     const b = d.myBookings.find(x => x.bookingId === s.id);
@@ -440,6 +594,17 @@ function sheetView() {
       <p style="font-size:14px">已超過取消期限（上課前 ${d.settings.cancelHours} 小時）。使用 1 次臨時請假，這堂課<b>不扣除</b>，會退回 ${costTxt(b.cost)} 到你的方案。</p>
       <button class="btn block warm" ${state.busy ? 'disabled' : ''} onclick="leaveBooking('${b.bookingId}')">${state.busy ? '處理中…' : '確定使用 1 次臨時請假'}</button>
       <div style="height:8px"></div><button class="btn block ghost" onclick="closeSheet()">不請假</button>`;
+  }
+  if (s.type === 'slot') {
+    const w = state.admin.sched.data;
+    const pick = (field, list) => `<div class="seg branch">${list.map(v => `<button class="${v === s[field] ? 'on' : ''}" onclick="state.sheet.${field}='${esc(v)}';render()">${esc(v)}</button>`).join('')}</div>`;
+    inner = `<h2>排一堂課</h2>
+      <div class="sub">${md(s.date)}（${wd(s.date)}）${s.start} 開始・${w.minutes} 分鐘${state.admin.sched.teacher ? '・' + esc(state.admin.sched.teacher) + (state.admin.sched.teacher === '不指定' ? '' : ' 老師') : ''}</div>
+      <label>課程</label>${pick('title', w.titles)}
+      ${w.branches.length > 1 ? `<label>館別</label>${pick('branch', w.branches)}` : ''}
+      <p style="font-size:13px;color:var(--muted)">名額會依課程自動帶入：一對一 1 位、一對二 1 組（兩人同行，一位預約即可）、精緻小班 4 位</p>
+      <button class="btn block" ${state.busy ? 'disabled' : ''} onclick="saveSlot()">${state.busy ? '排課中… 🧘‍♀️' : '確定排課'}</button>
+      <div style="height:8px"></div><button class="btn block ghost" onclick="closeSheet()">取消</button>`;
   }
   if (s.type === 'roster') {
     if (!s.data) inner = `<div class="empty">載入中…</div>`;
@@ -503,7 +668,7 @@ function leaveBooking(id) {
     toast(`已請假，不扣除（剩 ${r.leaveLeft} 次）`);
   });
 }
-function adminSub(s) { state.admin.sub = s; if (s === 'members') state.admin.members = null; render(); }
+function adminSub(s) { state.admin.sub = s; if (s === 'members') state.admin.members = null; if (s === 'schedule' && state.admin.sched) state.admin.sched.data = null; render(); }
 function openCredits(id) { state.sheet = { type: 'credits', id }; render(); }
 function pickPlan(v) { state.sheet.plan = v === '' ? null : Number(v); render(); }
 
@@ -511,11 +676,26 @@ function register() {
   const name = document.getElementById('rName').value, phone = document.getElementById('rPhone').value;
   run(async () => { await api('register', { name, phone }); await reload(); }, '註冊完成，歡迎！');
 }
+/* 預約送出後的等待提示：每 3 秒換一句 */
+const BOOK_HINTS = ['正在幫你把核心床留下來…', '吸氣～確認名額中，請不要關閉頁面', '吐氣～快好了！LINE 確認訊息馬上送到 💌'];
+const WAIT_HINTS = ['正在幫你排進候補名單…', '吸氣～確認順位中，請不要關閉頁面', '吐氣～快好了！有空位會第一時間通知你 💌'];
+function cycleHints(list) {
+  let i = 0;
+  const t = setInterval(() => {
+    i = Math.min(i + 1, list.length - 1);
+    const el = document.getElementById('busyHint'); if (el) el.textContent = list[i];
+  }, 3000);
+  return () => clearInterval(t);
+}
 function book(id) {
+  const c = state.data.classes.find(x => x.id === id);
+  const stop = cycleHints(c && c.booked >= c.capacity ? WAIT_HINTS : BOOK_HINTS);
   run(async () => {
-    const r = await api('book', { classId: id });
-    state.sheet = null; await reload();
-    toast(r.status === '候補' ? `已加入候補（第 ${r.waitPosition} 位）` : '預約成功！LINE 會收到確認訊息');
+    try {
+      const r = await api('book', { classId: id });
+      state.sheet = null; await reload();
+      toast(r.status === '候補' ? `已加入候補（第 ${r.waitPosition} 位）` : '預約成功！準備好一起動起來吧 🎉');
+    } finally { stop(); }
   });
 }
 function cancelBooking(id) {
@@ -564,15 +744,15 @@ const Demo = (() => {
   const dstr = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
   const classes = [], bookings = [];
   const base = new Date();
-  const tpl = [['09:00', '09:55', '精緻小班', 'Mia', 4], ['12:30', '13:25', '專屬一對二', 'Joy', 2], ['19:30', '20:25', '精緻小班', '忞萱', 4]];
+  const tpl = [['09:00', '09:55', '精緻小班', 'Mia', 4], ['12:30', '13:25', '專屬一對二', 'Joy', 1], ['19:30', '20:25', '精緻小班', '忞萱', 4]];
   const costOf = t => t.includes('小班') ? { wallet: '點數', unit: '點', amount: 5 } : t.includes('一對二') ? { wallet: '一對二', unit: '堂', amount: 1 } : { wallet: '一對一', unit: '堂', amount: 1 };
   const W = (a, b, c) => ({ '一對一': { label: '一對一堂數', unit: '堂', balance: a, expiry: '', leaveLeft: 2 }, '一對二': { label: '一對二堂數', unit: '堂', balance: b, expiry: '', leaveLeft: 2 }, '點數': { label: '點數', unit: '點', balance: c, expiry: '', leaveLeft: 2 } });
   for (let i = 1; i <= 7; i++) {
     const d = new Date(base); d.setDate(d.getDate() + i);
-    tpl.forEach((t, j) => classes.push({ id: `c${i}${j}`, date: dstr(d), start: t[0], end: t[1], title: t[2], teacher: t[3], capacity: t[4], booked: (i * 3 + j * 2) % (t[4] + 1), status: '開啟', note: '', waitCount: 0, branch: j === 1 ? '星光館' : '光明館', cost: costOf(t[2]) }));
+    tpl.forEach((t, j) => classes.push({ id: `c${i}${j}`, date: dstr(d), start: t[0], end: t[1], title: t[2], teacher: t[3], capacity: t[4], booked: (i * 3 + j * 2) % (t[4] + 1), status: '開啟', note: '', waitCount: 0, branch: j === 1 ? '星光館' : '光明館', cost: costOf(t[2]), canWait: t[2].includes('小班') }));
   }
   classes[2].booked = 4; classes[2].waitCount = 2;
-  [['10:30', '11:30'], ['15:00', '16:00']].forEach((t, k) => classes.push({ id: 'p' + k, date: classes[0].date, start: t[0], end: t[1], title: '專屬一對一', teacher: 'Joy', capacity: 1, booked: 0, status: '開放', note: '', waitCount: 0, isPrivate: true, branch: '星光館', cost: costOf('專屬一對一') }));
+  [['10:30', '11:30'], ['15:00', '16:00']].forEach((t, k) => classes.push({ id: 'p' + k, date: classes[0].date, start: t[0], end: t[1], title: '專屬一對一', teacher: 'Joy', capacity: 1, booked: 0, status: '開放', note: '', waitCount: 0, isPrivate: true, branch: '星光館', cost: costOf('專屬一對一'), canWait: false }));
   classes.sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start));
   const member = { userId: 'me', name: '王小美', phone: '0912345678', wallets: W(8, 5, 30) };
   member.wallets['一對一'].expiry = dstr(new Date(base.getFullYear(), base.getMonth() + 6, base.getDate()));
@@ -628,6 +808,20 @@ const Demo = (() => {
       return { cls: c, roster };
     }
     if (action === 'admin.checkin') return {};
+    if (action === 'admin.week') {
+      const to = new Date(p.from + 'T12:00:00'); to.setDate(to.getDate() + 6); const toS = dstr(to);
+      return { from: p.from, teacher: p.teacher, minutes: 55,
+        slots: Array.from({ length: 12 }, (_, i) => String(8 + i).padStart(2, '0') + ':00'),
+        titles: ['專屬一對一', '專屬一對二', '精緻小班'], branches: ['光明館', '星光館'], teachers: ['Joy', 'Mia', '忞萱', '不指定'],
+        classes: classes.filter(c => c.date >= p.from && c.date <= toS && (!p.teacher || c.teacher === p.teacher)).map(c => ({ ...c })) };
+    }
+    if (action === 'admin.addClass') {
+      const cap = p.title.includes('小班') ? 4 : 1;
+      const [h, m] = p.start.split(':').map(Number); const e = h * 60 + m + 55;
+      classes.push({ id: 'n' + Date.now(), date: p.date, start: p.start, end: String(Math.floor(e / 60)).padStart(2, '0') + ':' + String(e % 60).padStart(2, '0'), title: p.title, teacher: p.teacher || 'Joy', capacity: cap, booked: 0, status: '開啟', note: '', waitCount: 0, branch: p.branch, cost: costOf(p.title), canWait: p.title.includes('小班') });
+      classes.sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start)); return { ok: true };
+    }
+    if (action === 'admin.removeClass') { const i = classes.findIndex(c => c.id === p.classId); if (i >= 0) classes.splice(i, 1); return { ok: true }; }
     if (action === 'admin.members') return members.map(m => ({ ...m }));
     if (action === 'admin.addCredits') {
       const m = members.find(x => x.userId === p.userId);
