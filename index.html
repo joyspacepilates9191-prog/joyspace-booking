@@ -118,7 +118,7 @@
   .seg.branch { margin-bottom: 10px; }
   .seg.branch button { flex: 1; padding: 8px 10px; font-size: 14px; }
   footer.logo { text-align: center; padding: 28px 0 4px; }
-  footer.logo img { height: 56px; max-width: 60%; object-fit: contain; }
+  footer.logo img { height: 84px; max-width: 60%; object-fit: contain; }
   .tag.br { background: #e6eef0; color: #4f6b73; margin-left: 6px; vertical-align: 1px; font-size: 11px; padding: 2px 8px; }
 </style>
 </head>
@@ -384,7 +384,7 @@ function adminView() {
       <div class="card cls" onclick="openRoster('${c.id}')" style="cursor:pointer">
         <div class="time"><b>${c.start}</b><small>${c.end}</small></div>
         <div class="info"><h3>${esc(c.title)}${pvTag(c)}${state.admin.branch === 'all' ? brTag(c) : ''}</h3><p>${esc(c.teacher)}・${c.booked}/${c.capacity}${c.waitCount ? `・候補 ${c.waitCount}` : ''}</p></div>
-        ${c.status === '取消' ? '<span class="tag off">已取消</span>' : '<span style="color:var(--muted)">›</span>'}</div>`).join('');
+        ${c.status === '取消' ? '<span class="tag off">已取消</span>' : c.status === '關閉' ? '<span class="tag off">未開放</span>' : '<span style="color:var(--muted)">›</span>'}</div>`).join('');
   return seg + abSeg + `<div class="days">${strip}</div>${list || '<div class="empty">這天沒有課</div>'}
     <p style="color:var(--muted);font-size:12px;text-align:center">${d.isAdmin ? '新增或修改課程請直接編輯 Google 試算表的「課表」分頁；名額填 1 就是一對一空檔' : '可查看過去 7 天到未來的課，方便補點名'}</p>`;
 }
