@@ -307,7 +307,7 @@ function render() {
   if (!d.member) { app.innerHTML = header() + registerView(); return; }
 
   const tabs = [['classes', '課表'], ['mine', '我的預約'], ['plan', '我的方案']];
-  if (canManage()) tabs.push(['admin', d.isAdmin ? '管理' : '點名']);
+  if (canManage()) tabs.push(['admin', '管理']);
   if (state.tab === 'admin' && !canManage()) state.tab = 'classes';
 
   let body = '';
