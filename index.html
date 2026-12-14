@@ -213,6 +213,7 @@ function branchSeg() {
 }
 function manageDayList() { return [...new Set(manageClasses().map(c => c.date))].sort(); }
 function canManage() { return !!(state.data.isAdmin || state.data.isTeacher); }
+function tLabel(t) { return !t ? '' : t === '不指定' ? '不指定老師' : esc(t) + ' 老師'; }
 function pvTag(c) { return c.isPrivate ? '<span class="tag pv">一對一</span>' : ''; }
 function toast(msg, err) {
   document.querySelectorAll('.toast').forEach(t => t.remove());
@@ -307,7 +308,7 @@ function classesView() {
     return `<div class="card cls">
         <div class="time"><b>${c.start}</b><small>${c.end}</small></div>
         <div class="info"><h3>${esc(c.title)}${pvTag(c)}</h3>
-          <p>${c.teacher ? esc(c.teacher) + ' 老師・' : ''}${c.isPrivate ? (full ? (c.waitCount ? `已被預約・${c.waitCount} 人候補` : '已被預約') : '可預約') : full ? (c.waitCount ? `額滿・${c.waitCount} 人候補` : '額滿') : `剩 ${left} 位`}</p>
+          <p>${c.teacher ? tLabel(c.teacher) + '・' : ''}${c.isPrivate ? (full ? (c.waitCount ? `已被預約・${c.waitCount} 人候補` : '已被預約') : '可預約') : full ? (c.waitCount ? `額滿・${c.waitCount} 人候補` : '額滿') : `剩 ${left} 位`}</p>
           ${c.status !== '取消' && !c.isPrivate ? seats(c) : ''}</div>
         ${action}</div>`;
   }).join('');
@@ -323,7 +324,7 @@ function mineView() {
   const past = d.myBookings.filter(b => !up.includes(b)).reverse();
   const item = (b, showCancel) => `<div class="card"><div class="row">
       <div class="grow"><b>${md(b.date)}（${wd(b.date)}）${b.start}</b>
-        <div style="color:var(--muted);font-size:13px">${esc(b.title)}${b.teacher ? '・' + esc(b.teacher) + ' 老師' : ''}${b.isPrivate ? '・一對一' : ''}${branches().length > 1 && b.branch ? '・' + esc(b.branch) : ''}</div></div>
+        <div style="color:var(--muted);font-size:13px">${esc(b.title)}${b.teacher ? '・' + tLabel(b.teacher) : ''}${b.isPrivate ? '・一對一' : ''}${branches().length > 1 && b.branch ? '・' + esc(b.branch) : ''}</div></div>
       ${statusTag(b.status)}</div>
       ${showCancel ? (b.canCancel
         ? `<div style="margin-top:12px"><button class="btn danger" onclick="openCancel('${b.bookingId}')">取消${b.status === '候補' ? '候補' : '預約'}</button></div>`
@@ -399,7 +400,7 @@ function sheetView() {
     const m = d.member;
     inner = `<h2>${full ? '加入候補' : c.isPrivate ? '確認預約一對一' : '確認預約'}</h2>
       <div class="sub">${c.branch ? esc(c.branch) + '・' : ''}${md(c.date)}（${wd(c.date)}）${c.start}–${c.end}</div>
-      <div class="card"><b>${esc(c.title)}</b><div style="color:var(--muted);font-size:13px">${c.teacher ? esc(c.teacher) + ' 老師' : ''}${c.note ? '・' + esc(c.note) : ''}</div></div>
+      <div class="card"><b>${esc(c.title)}</b><div style="color:var(--muted);font-size:13px">${tLabel(c.teacher)}${c.note ? '・' + esc(c.note) : ''}</div></div>
       <div class="card row"><span class="grow">${full ? '遞補成功時扣' : '本次扣除'}</span><b>1 堂</b></div>
       <div class="card row"><span class="grow">目前剩餘</span><b>${m.credits} 堂</b></div>
       <p style="font-size:13px;color:var(--muted)">${full ? '有人取消時會依順序自動遞補，並透過 LINE 通知你。' : `上課前 ${d.settings.cancelHours} 小時內無法取消，也不退堂。`}</p>
