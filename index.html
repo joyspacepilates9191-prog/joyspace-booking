@@ -619,8 +619,33 @@ function sheetView() {
               <button class="${x.status === '已出席' ? 'on' : ''}" onclick="checkin('${x.bookingId}','已出席')">出席</button>
               <button class="${x.status === '缺席' ? 'on' : ''}" onclick="checkin('${x.bookingId}','缺席')">缺席</button></div>`}
           </div>`).join('') || '<div class="empty">還沒有人預約</div>'}</div>
+        ${c.status !== '取消' && c.status !== '關閉' && new Date(c.date + 'T' + c.start + ':00') > new Date()
+          ? `<button class="btn block" onclick="openBookFor()">＋ 幫學員預約</button><div style="height:8px"></div>` : ''}
         ${c.status !== '取消' && d.isAdmin ? `<button class="btn block danger" ${state.busy ? 'disabled' : ''} onclick="cancelClass('${c.id}')">取消這堂課（全部退堂並通知學員）</button><div style="height:8px"></div>` : ''}
         <button class="btn block ghost" onclick="closeSheet()">關閉</button>`;
+    }
+  }
+  if (s.type === 'bookFor') {
+    const c = s.cls;
+    const cost = c.cost || { wallet: '一對一', unit: '堂', amount: 1 };
+    const full = c.booked >= c.capacity;
+    if (!s.list) inner = `<h2>幫學員預約</h2><div class="empty">載入學員中…</div>`;
+    else {
+      const q = (s.q || '').trim();
+      const list = s.list.filter(m => !q || m.name.includes(q) || (m.phone || '').includes(q)).slice(0, 50);
+      const pick = s.pick && s.list.find(m => m.userId === s.pick);
+      inner = `<h2>幫學員預約</h2>
+        <div class="sub">${c.branch ? esc(c.branch) + '・' : ''}${md(c.date)}（${wd(c.date)}）${c.start} ${esc(c.title)}・每人扣 ${costTxt(cost)}${full ? (c.canWait ? '・已額滿，會排入候補' : '・已額滿') : ''}</div>
+        <input class="input" id="bfQ" placeholder="搜尋學員姓名或電話" value="${esc(q)}" oninput="state.sheet.q=this.value;state.sheet.pick=null;render();const i=document.getElementById('bfQ');i.focus();i.setSelectionRange(i.value.length,i.value.length)">
+        <div class="card" style="margin-top:10px;padding:4px 16px;max-height:42vh;overflow-y:auto">${list.map(m => {
+          const w = wallet(m, cost.wallet); const short = w.balance < cost.amount;
+          return `<div class="list-item row" onclick="${short ? '' : `state.sheet.pick='${m.userId}';render()`}" style="cursor:${short ? 'default' : 'pointer'};${m.userId === s.pick ? 'background:var(--accent-soft);margin:0 -16px;padding:12px 16px' : ''}">
+            <div class="grow"><b>${esc(m.name)}</b><div style="font-size:12px;color:var(--muted)">${esc(m.phone)}</div></div>
+            <span style="font-size:13px;${short ? 'color:var(--danger)' : ''}">${w.label} ${w.balance}${short ? '・不足' : ''}</span></div>`;
+        }).join('') || '<div class="empty" style="padding:20px 0">找不到學員</div>'}</div>
+        ${pick ? `<p style="font-size:14px">幫 <b>${esc(pick.name)}</b> 預約，${full ? '排入候補' : '扣 ' + costTxt(cost)}，並用 LINE 通知學員。</p>` : '<p style="font-size:13px;color:var(--muted)">點選一位學員</p>'}
+        <button class="btn block" ${!pick || state.busy ? 'disabled' : ''} onclick="bookFor()">${state.busy ? '幫你保留位置中… 🧘‍♀️' : '確定幫他預約'}</button>
+        <div style="height:8px"></div><button class="btn block ghost" onclick="backToRoster()">返回名單</button>`;
     }
   }
   if (s.type === 'credits') {
@@ -700,6 +725,25 @@ function book(id) {
 }
 function cancelBooking(id) {
   run(async () => { await api('cancel', { bookingId: id }); state.sheet = null; await reload(); }, '已取消');
+}
+async function openBookFor() {
+  const cls = state.sheet.data.cls;
+  state.sheet = { type: 'bookFor', cls, q: '', pick: null, list: state.admin.memberList || null };
+  render();
+  try { state.admin.memberList = state.sheet.list = await api('admin.memberList'); } catch (e) { toast(e.message, true); }
+  if (state.sheet && state.sheet.type === 'bookFor') render();
+}
+function backToRoster() { openRoster(state.sheet.cls.id); }
+function bookFor() {
+  const s = state.sheet;
+  const name = (s.list.find(m => m.userId === s.pick) || {}).name || '';
+  run(async () => {
+    const r = await api('admin.bookFor', { classId: s.cls.id, userId: s.pick });
+    state.admin.memberList = null;
+    await reload();
+    toast(r.status === '候補' ? `已幫 ${name} 排入候補（第 ${r.waitPosition} 位）` : `已幫 ${name} 預約好了 🎉`);
+    openRoster(s.cls.id);
+  });
 }
 async function openRoster(id) {
   state.sheet = { type: 'roster', id, data: null }; render();
@@ -808,6 +852,13 @@ const Demo = (() => {
       return { cls: c, roster };
     }
     if (action === 'admin.checkin') return {};
+    if (action === 'admin.memberList') return members.map(m => ({ ...m }));
+    if (action === 'admin.bookFor') {
+      const c = classes.find(x => x.id === p.classId); const m = members.find(x => x.userId === p.userId); const w = m.wallets[c.cost.wallet];
+      if (c.booked >= c.capacity) { if (!c.canWait) throw new Error('這個時段已經被預約了'); c.waitCount++; return { status: '候補', waitPosition: c.waitCount }; }
+      if (w.balance < c.cost.amount) throw new Error('剩餘' + w.label + '不足，請先購買方案');
+      w.balance -= c.cost.amount; c.booked++; return { status: '已預約', balance: w.balance };
+    }
     if (action === 'admin.week') {
       const to = new Date(p.from + 'T12:00:00'); to.setDate(to.getDate() + 6); const toS = dstr(to);
       return { from: p.from, teacher: p.teacher, minutes: 55,
