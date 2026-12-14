@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Joy Space Pilates 課程預約</title>
-<meta name="claude:search" content="皮拉提斯教室的 LINE 課程預約頁示範版。學員可以依日期瀏覽課表、預約或候補課程、取消預約，並查看剩餘堂數；管理者可點名、看名單、為學員加值堂數。手機版介面，暖米色底搭配鼠尾草綠按鈕，類似預約 App。">
+<meta name="claude:search" content="皮拉提斯教室的 LINE 課程預約頁示範版。學員可以依日期瀏覽課表、預約或候補課程、取消預約，並查看剩餘堂數；管理者可點名、看名單、為學員加值堂數；老師只能為自己的課點名、看名單。一對一課程以空檔方式開放預約。手機版介面，暖米色底搭配鼠尾草綠按鈕，類似預約 App。">
 
 <script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
 <style>
@@ -77,6 +77,7 @@
   .tag.wait { background: var(--warm-soft); color: #9a6439; }
   .tag.off { background: #efebe6; color: var(--muted); }
   .tag.bad { background: var(--danger-soft); color: var(--danger); }
+  .tag.pv { background: #ece6f2; color: #6b5a86; margin-left: 6px; vertical-align: 1px; font-size: 11px; padding: 2px 8px; }
 
   .empty { text-align: center; color: var(--muted); padding: 48px 0; font-size: 14px; }
   .section-title { font-size: 13px; color: var(--muted); letter-spacing: .08em; margin: 18px 4px 8px; }
@@ -122,8 +123,7 @@
 <script>
 /* ========= 只需要改這兩行 ========= */
 const LIFF_ID = '2013156542-HbQtVimN';          // 例：2001234567-AbCdEfGh
-const API_URL = 'https://script.google.com/macros/s/AKfycbwRYczX_UjD5bxSqMn8PxPuYebN7ZebCmnF3KPoEMj0mtB4MHb7WuDhAnFgIOplq_A-VQ/exec
-'; // 例：https://script.google.com/macros/s/xxxx/exec
+const API_URL = 'https://script.google.com/macros/s/AKfycbwRYczX_UjD5bxSqMn8PxPuYebN7ZebCmnF3KPoEMj0mtB4MHb7WuDhAnFgIOplq_A-VQ/exec'; // 例：https://script.google.com/macros/s/xxxx/exec
 /* ================================== */
 
 const DEMO = !/^\d{6,}-\w+$/.test(LIFF_ID) || new URLSearchParams(location.search).has('demo');
@@ -166,7 +166,11 @@ async function reload() {
   state.data = await api('init');
   const days = dayList();
   if (!state.day || !days.includes(state.day)) state.day = days[0] || null;
-  if (!state.admin.day || !days.includes(state.admin.day)) state.admin.day = state.day;
+  const mdays = manageDayList();
+  if (!state.admin.day || !mdays.includes(state.admin.day)) {
+    const today = new Date().toLocaleDateString('sv-SE');
+    state.admin.day = mdays.find(x => x >= today) || mdays[mdays.length - 1] || null;
+  }
   render();
 }
 
@@ -175,6 +179,10 @@ function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;
 function wd(d) { return WD[new Date(d + 'T12:00:00').getDay()]; }
 function md(d) { return Number(d.slice(5, 7)) + '/' + Number(d.slice(8)); }
 function dayList() { return [...new Set(state.data.classes.map(c => c.date))]; }
+function manageClasses() { return state.data.manageClasses || state.data.classes; }
+function manageDayList() { return [...new Set(manageClasses().map(c => c.date))].sort(); }
+function canManage() { return !!(state.data.isAdmin || state.data.isTeacher); }
+function pvTag(c) { return c.isPrivate ? '<span class="tag pv">一對一</span>' : ''; }
 function toast(msg, err) {
   document.querySelectorAll('.toast').forEach(t => t.remove());
   const t = document.createElement('div');
@@ -207,7 +215,8 @@ function render() {
   if (!d.member) { app.innerHTML = header() + registerView(); return; }
 
   const tabs = [['classes', '課表'], ['mine', '我的預約'], ['plan', '我的方案']];
-  if (d.isAdmin) tabs.push(['admin', '管理']);
+  if (canManage()) tabs.push(['admin', d.isAdmin ? '管理' : '點名']);
+  if (state.tab === 'admin' && !canManage()) state.tab = 'classes';
 
   let body = '';
   if (state.tab === 'classes') body = classesView();
@@ -256,14 +265,15 @@ function classesView() {
     if (c.status === '取消') action = `<span class="tag off">已取消</span>`;
     else if (c.myStatus === '候補') action = `<span class="tag wait">候補第 ${c.waitPosition} 位</span>`;
     else if (c.myStatus) action = statusTag(c.myStatus);
+    else if (full && c.isPrivate) action = `<span class="tag off">已被預約</span>`;
     else if (full) action = `<button class="btn warm" onclick="openBook('${c.id}')">候補</button>`;
     else action = `<button class="btn" onclick="openBook('${c.id}')">預約</button>`;
     const left = Math.max(0, c.capacity - c.booked);
     return `<div class="card cls">
         <div class="time"><b>${c.start}</b><small>${c.end}</small></div>
-        <div class="info"><h3>${esc(c.title)}</h3>
-          <p>${c.teacher ? esc(c.teacher) + ' 老師・' : ''}${full ? (c.waitCount ? `額滿・${c.waitCount} 人候補` : '額滿') : `剩 ${left} 位`}</p>
-          ${c.status !== '取消' ? seats(c) : ''}</div>
+        <div class="info"><h3>${esc(c.title)}${pvTag(c)}</h3>
+          <p>${c.teacher ? esc(c.teacher) + ' 老師・' : ''}${c.isPrivate ? (full ? '已被預約' : '可預約') : full ? (c.waitCount ? `額滿・${c.waitCount} 人候補` : '額滿') : `剩 ${left} 位`}</p>
+          ${c.status !== '取消' && !c.isPrivate ? seats(c) : ''}</div>
         ${action}</div>`;
   }).join('');
 
@@ -278,7 +288,7 @@ function mineView() {
   const past = d.myBookings.filter(b => !up.includes(b)).reverse();
   const item = (b, showCancel) => `<div class="card"><div class="row">
       <div class="grow"><b>${md(b.date)}（${wd(b.date)}）${b.start}</b>
-        <div style="color:var(--muted);font-size:13px">${esc(b.title)}${b.teacher ? '・' + esc(b.teacher) + ' 老師' : ''}</div></div>
+        <div style="color:var(--muted);font-size:13px">${esc(b.title)}${b.teacher ? '・' + esc(b.teacher) + ' 老師' : ''}${b.isPrivate ? '・一對一' : ''}</div></div>
       ${statusTag(b.status)}</div>
       ${showCancel ? (b.canCancel
         ? `<div style="margin-top:12px"><button class="btn danger" onclick="openCancel('${b.bookingId}')">取消${b.status === '候補' ? '候補' : '預約'}</button></div>`
@@ -308,11 +318,13 @@ function planView() {
 /* ---------- 管理 ---------- */
 function adminView() {
   const d = state.data;
-  const days = dayList();
-  const sub = state.admin.sub || 'roster';
-  const seg = `<div class="seg" style="margin-bottom:12px">
+  const days = manageDayList();
+  const sub = d.isAdmin ? (state.admin.sub || 'roster') : 'roster';
+  const seg = d.isAdmin
+    ? `<div class="seg" style="margin-bottom:12px">
       <button class="${sub === 'roster' ? 'on' : ''}" onclick="adminSub('roster')">點名／名單</button>
-      <button class="${sub === 'members' ? 'on' : ''}" onclick="adminSub('members')">學員堂數</button></div>`;
+      <button class="${sub === 'members' ? 'on' : ''}" onclick="adminSub('members')">學員堂數</button></div>`
+    : `<div class="section-title" style="margin-top:4px">${esc(d.teacherName || '')} 老師的課・點名／名單</div>`;
 
   if (sub === 'members') {
     const ms = state.admin.members;
@@ -330,13 +342,14 @@ function adminView() {
 
   const strip = days.map(x => `<button class="day ${x === state.admin.day ? 'on' : ''}" onclick="state.admin.day='${x}';render()">
       <small>${wd(x)}</small><b>${Number(x.slice(8))}</b><span class="dot none"></span></button>`).join('');
-  const list = d.classes.filter(c => c.date === state.admin.day).map(c => `
+  if (!days.length) return seg + `<div class="empty">${d.isAdmin ? '目前沒有課程' : '近期沒有你帶的課（課表「老師」欄要和「老師」分頁的名稱一致）'}</div>`;
+  const list = manageClasses().filter(c => c.date === state.admin.day).map(c => `
       <div class="card cls" onclick="openRoster('${c.id}')" style="cursor:pointer">
         <div class="time"><b>${c.start}</b><small>${c.end}</small></div>
-        <div class="info"><h3>${esc(c.title)}</h3><p>${esc(c.teacher)}・${c.booked}/${c.capacity}${c.waitCount ? `・候補 ${c.waitCount}` : ''}</p></div>
+        <div class="info"><h3>${esc(c.title)}${pvTag(c)}</h3><p>${esc(c.teacher)}・${c.booked}/${c.capacity}${c.waitCount ? `・候補 ${c.waitCount}` : ''}</p></div>
         ${c.status === '取消' ? '<span class="tag off">已取消</span>' : '<span style="color:var(--muted)">›</span>'}</div>`).join('');
   return seg + `<div class="days">${strip}</div>${list || '<div class="empty">這天沒有課</div>'}
-    <p style="color:var(--muted);font-size:12px;text-align:center">新增或修改課程請直接編輯 Google 試算表的「課表」分頁</p>`;
+    <p style="color:var(--muted);font-size:12px;text-align:center">${d.isAdmin ? '新增或修改課程請直接編輯 Google 試算表的「課表」分頁；名額填 1 就是一對一空檔' : '可查看過去 7 天到未來的課，方便補點名'}</p>`;
 }
 
 /* ---------- 底部彈窗 ---------- */
@@ -345,9 +358,9 @@ function sheetView() {
   let inner = '';
   if (s.type === 'book') {
     const c = d.classes.find(x => x.id === s.id);
-    const full = c.booked >= c.capacity;
+    const full = c.booked >= c.capacity && !c.isPrivate;
     const m = d.member;
-    inner = `<h2>${full ? '加入候補' : '確認預約'}</h2>
+    inner = `<h2>${full ? '加入候補' : c.isPrivate ? '確認預約一對一' : '確認預約'}</h2>
       <div class="sub">${md(c.date)}（${wd(c.date)}）${c.start}–${c.end}</div>
       <div class="card"><b>${esc(c.title)}</b><div style="color:var(--muted);font-size:13px">${c.teacher ? esc(c.teacher) + ' 老師' : ''}${c.note ? '・' + esc(c.note) : ''}</div></div>
       <div class="card row"><span class="grow">${full ? '遞補成功時扣' : '本次扣除'}</span><b>1 堂</b></div>
@@ -378,7 +391,7 @@ function sheetView() {
               <button class="${x.status === '已出席' ? 'on' : ''}" onclick="checkin('${x.bookingId}','已出席')">出席</button>
               <button class="${x.status === '缺席' ? 'on' : ''}" onclick="checkin('${x.bookingId}','缺席')">缺席</button></div>`}
           </div>`).join('') || '<div class="empty">還沒有人預約</div>'}</div>
-        ${c.status !== '取消' ? `<button class="btn block danger" ${state.busy ? 'disabled' : ''} onclick="cancelClass('${c.id}')">取消這堂課（全部退堂並通知學員）</button><div style="height:8px"></div>` : ''}
+        ${c.status !== '取消' && d.isAdmin ? `<button class="btn block danger" ${state.busy ? 'disabled' : ''} onclick="cancelClass('${c.id}')">取消這堂課（全部退堂並通知學員）</button><div style="height:8px"></div>` : ''}
         <button class="btn block ghost" onclick="closeSheet()">關閉</button>`;
     }
   }
@@ -467,6 +480,8 @@ const Demo = (() => {
     tpl.forEach((t, j) => classes.push({ id: `c${i}${j}`, date: dstr(d), start: t[0], end: t[1], title: t[2], teacher: t[3], capacity: t[4], booked: (i * 3 + j * 2) % (t[4] + 1), status: '開放', note: '', waitCount: 0 }));
   }
   classes[2].booked = 4; classes[2].waitCount = 2;
+  [['10:30', '11:30'], ['15:00', '16:00']].forEach((t, k) => classes.push({ id: 'p' + k, date: classes[0].date, start: t[0], end: t[1], title: '一對一私人課', teacher: 'Joy', capacity: 1, booked: 0, status: '開放', note: '', waitCount: 0, isPrivate: true }));
+  classes.sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start));
   const member = { userId: 'me', name: '王小美', phone: '0912345678', credits: 8, expiry: dstr(new Date(base.getFullYear(), base.getMonth() + 3, base.getDate())) };
   const members = [member, { userId: 'm2', name: '林怡君', phone: '0922333444', credits: 3, expiry: '' }, { userId: 'm3', name: '陳佩珊', phone: '0933555666', credits: 12, expiry: '' }];
   bookings.push({ bookingId: 'b0', classId: 'c11', status: '已預約' });
@@ -479,16 +494,17 @@ const Demo = (() => {
     return {
       profile: { displayName: '小美', pictureUrl: '' },
       member: registered ? { ...member } : null,
-      isAdmin: true,
+      isAdmin: true, isTeacher: false, role: 'admin', teacherName: 'Joy',
       classes: classes.map(c => {
         const b = bookings.find(x => x.classId === c.id && x.status !== '已取消');
         return { ...c, myStatus: b ? b.status : null, myBookingId: b ? b.bookingId : null, waitPosition: b && b.status === '候補' ? c.waitCount : undefined };
       }),
+      manageClasses: classes.map(c => ({ ...c })),
       myBookings: bookings.filter(b => b.status !== '已取消').map(b => {
         const c = classes.find(x => x.id === b.classId);
         return { bookingId: b.bookingId, status: b.status, classId: c.id, date: c.date, start: c.start, end: c.end, title: c.title, teacher: c.teacher, canCancel: true };
       }).sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start)),
-      settings: { studioName: 'Joy Space Pilates', cancelHours: 12, notice: '12/24–12/26 聖誕假期暫停課程' }
+      settings: { studioName: 'Joy Space Pilates', cancelHours: 24, notice: '12/24–12/26 聖誕假期暫停課程' }
     };
   }
   async function call(action, p) {
