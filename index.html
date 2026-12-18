@@ -445,7 +445,8 @@ function adminView() {
         <div class="list-item row"><div class="grow"><b>${esc(m.name)}</b>
           <div style="font-size:12px;color:var(--muted)">${esc(m.phone)}</div>
           <div style="font-size:12px;color:var(--muted);margin-top:2px">${WALLET_ORDER.map(k => { const w = wallet(m, k); return `${k} <b style="color:var(--ink)">${w.balance}</b>${w.unit}`; }).join('・')}</div></div>
-          <button class="btn ghost" onclick="openCredits('${m.userId}')">加值</button></div>`).join('') || '<div class="empty">找不到學員</div>'}
+          <div style="display:flex;flex-direction:column;gap:6px"><button class="btn ghost" onclick="openCredits('${m.userId}')">加值</button>
+          <button class="btn ghost" style="padding:6px 12px;font-size:12px" onclick="openExtend('${m.userId}')">延長</button></div></div>`).join('') || '<div class="empty">找不到學員</div>'}
       </div>`;
   }
 
@@ -509,12 +510,15 @@ function scheduleView() {
   const strip = days.map(x => {
     const n = w.classes.filter(c => c.date === x && c.status !== '取消').length;
     return `<button class="day ${x === sc.day ? 'on' : ''}" onclick="state.admin.sched.day='${x}';render()" ${x < today ? 'style="opacity:.45"' : ''}>
-      <small>${wd(x)}</small><b>${Number(x.slice(8))}</b><span class="dot ${n ? '' : 'none'}"></span></button>`;
+      <small>${(w.closed || []).some(c => c.date === x && !c.branch) ? '休' : wd(x)}</small><b>${Number(x.slice(8))}</b><span class="dot ${n ? '' : 'none'}"></span></button>`;
   }).join('');
   const now = new Date();
+  const closedToday = (w.closed || []).filter(x => x.date === sc.day);
+  const allClosed = closedToday.some(x => !x.branch);
+  const closedNote = closedToday.length ? `<div class="notice" style="margin:0 0 10px">${allClosed ? '全館' : closedToday.map(x => esc(x.branch)).join('、')}公休${closedToday[0].reason ? '（' + esc(closedToday[0].reason) + '）' : ''}${allClosed ? '，這天不能排課' : '，這天不能排在' + closedToday.map(x => esc(x.branch)).join('、')}</div>` : '';
   const slots = w.slots.map(t => {
     const c = w.classes.find(x => x.date === sc.day && x.start === t && x.status !== '取消');
-    const past = new Date(sc.day + 'T' + t + ':00') <= now;
+    const past = new Date(sc.day + 'T' + t + ':00') <= now || allClosed;
     const end = (() => { const [h, m] = t.split(':').map(Number); const e = h * 60 + m + w.minutes; return String(Math.floor(e / 60)).padStart(2, '0') + ':' + String(e % 60).padStart(2, '0'); })();
     if (c) return `<div class="card cls">
         <div class="time"><b>${t}</b><small>${c.end || end}</small></div>
@@ -523,11 +527,11 @@ function scheduleView() {
           : past ? '' : `<button class="btn danger" onclick="removeSlot('${c.id}')">撤掉</button>`}</div>`;
     return `<div class="card cls" style="${past ? 'opacity:.45' : ''}">
         <div class="time"><b>${t}</b><small>${end}</small></div>
-        <div class="info"><p>${past ? '已過' : '空檔'}</p></div>
+        <div class="info"><p>${allClosed ? '公休' : past ? '已過' : '空檔'}</p></div>
         ${past ? '' : `<button class="btn" onclick="openSlot('${sc.day}','${t}')">＋ 排課</button>`}</div>`;
   }).join('');
   return teacherPick + nav + `<div class="days">${strip}</div>
-    <div class="section-title">${md(sc.day)}（${wd(sc.day)}）・每堂 ${w.minutes} 分鐘</div>${slots}
+    <div class="section-title">${md(sc.day)}（${wd(sc.day)}）・每堂 ${w.minutes} 分鐘</div>${closedNote}${slots}
     <p style="color:var(--muted);font-size:12px;text-align:center">排好的課學員馬上看得到；還沒人預約的課可以撤掉</p>`;
 }
 async function loadWeek() {
@@ -648,6 +652,18 @@ function sheetView() {
         <div style="height:8px"></div><button class="btn block ghost" onclick="backToRoster()">返回名單</button>`;
     }
   }
+  if (s.type === 'extend') {
+    const m = state.admin.members.find(x => x.userId === s.id);
+    inner = `<h2>延長 ${esc(m.name)} 的方案</h2>
+      <div class="sub">每按一次，把該方案的到期日往後延 7 天（例如遇到教室公休）</div>
+      <div class="card" style="padding:4px 16px">${WALLET_ORDER.map(k => { const w = wallet(m, k); return `
+        <div class="list-item row"><div class="grow"><b>${WALLET_HINT[k]}</b>
+          <div style="font-size:12px;color:var(--muted)">剩 ${w.balance} ${w.unit}・${w.expiry ? '到期 ' + w.expiry : '未設定到期日'}</div></div>
+          ${w.expiry ? `<button class="btn" ${state.busy ? 'disabled' : ''} onclick="extendPlan('${m.userId}','${k}')">延長 7 天</button>` : '<span class="tag off">無到期日</span>'}</div>`; }).join('')}</div>
+      <label>原因（選填，會記在堂數紀錄）</label><input class="input" id="exNote" placeholder="例：春節公休" value="${esc(s.note || '')}" oninput="state.sheet.note=this.value">
+      <p style="font-size:12px;color:var(--muted)">延長不會通知學員，學員在「我的方案」可以看到新的到期日。</p>
+      <button class="btn block ghost" onclick="closeSheet()">完成</button>`;
+  }
   if (s.type === 'credits') {
     const m = state.admin.members.find(x => x.userId === s.id);
     const plans = d.plans || [];
@@ -695,6 +711,16 @@ function leaveBooking(id) {
 }
 function adminSub(s) { state.admin.sub = s; if (s === 'members') state.admin.members = null; if (s === 'schedule' && state.admin.sched) state.admin.sched.data = null; render(); }
 function openCredits(id) { state.sheet = { type: 'credits', id }; render(); }
+function openExtend(id) { state.sheet = { type: 'extend', id, note: '' }; render(); }
+function extendPlan(userId, w) {
+  const note = (state.sheet && state.sheet.note) || '';
+  run(async () => {
+    const r = await api('admin.extend', { userId, wallet: w, note });
+    state.admin.members = await api('admin.members');
+    state.sheet = { type: 'extend', id: userId, note };
+    toast(`已延長 7 天，新的到期日 ${r.expiry}`);
+  });
+}
 function pickPlan(v) { state.sheet.plan = v === '' ? null : Number(v); render(); }
 
 function register() {
@@ -853,6 +879,10 @@ const Demo = (() => {
     }
     if (action === 'admin.checkin') return {};
     if (action === 'admin.memberList') return members.map(m => ({ ...m }));
+    if (action === 'admin.extend') {
+      const w = members.find(x => x.userId === p.userId).wallets[p.wallet];
+      const d = new Date(w.expiry + 'T12:00:00'); d.setDate(d.getDate() + 7); w.expiry = dstr(d); return { expiry: w.expiry };
+    }
     if (action === 'admin.bookFor') {
       const c = classes.find(x => x.id === p.classId); const m = members.find(x => x.userId === p.userId); const w = m.wallets[c.cost.wallet];
       if (c.booked >= c.capacity) { if (!c.canWait) throw new Error('這個時段已經被預約了'); c.waitCount++; return { status: '候補', waitPosition: c.waitCount }; }
@@ -863,7 +893,7 @@ const Demo = (() => {
       const to = new Date(p.from + 'T12:00:00'); to.setDate(to.getDate() + 6); const toS = dstr(to);
       return { from: p.from, teacher: p.teacher, minutes: 55,
         slots: Array.from({ length: 12 }, (_, i) => String(8 + i).padStart(2, '0') + ':00'),
-        titles: ['專屬一對一', '專屬一對二', '精緻小班'], branches: ['光明館', '星光館'], teachers: ['Joy', 'Mia', '忞萱', '不指定'],
+        titles: ['專屬一對一', '專屬一對二', '精緻小班'], branches: ['光明館', '星光館'], teachers: ['Joy', 'Mia', '忞萱', '不指定'], closed: [],
         classes: classes.filter(c => c.date >= p.from && c.date <= toS && (!p.teacher || c.teacher === p.teacher)).map(c => ({ ...c })) };
     }
     if (action === 'admin.addClass') {
