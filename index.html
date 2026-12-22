@@ -469,9 +469,10 @@ function bookedView() {
   const d = state.data;
   const today = new Date().toLocaleDateString('sv-SE');
   const list = (d.manageClasses || []).filter(c => c.date >= today && c.booked > 0 && c.status !== '取消');
-  if (!list.length) return `<div class="empty">目前還沒有學員預約${d.isAdmin ? '' : '你的'}課</div>`;
+  const exportBtn = d.isAdmin ? `<button class="btn block ghost" style="margin-bottom:12px" onclick="openExport()">⬇ 下載所有老師的上課清單</button>` : '';
+  if (!list.length) return exportBtn + `<div class="empty">目前還沒有學員預約${d.isAdmin ? '' : '你的'}課</div>`;
   let lastDate = '';
-  return list.map(c => {
+  return exportBtn + list.map(c => {
     const head = c.date !== lastDate ? `<div class="section-title">${md(c.date)}（${wd(c.date)}）</div>` : '';
     lastDate = c.date;
     return head + `<div class="card cls" onclick="openRoster('${c.id}')" style="cursor:pointer">
@@ -652,6 +653,27 @@ function sheetView() {
         <div style="height:8px"></div><button class="btn block ghost" onclick="backToRoster()">返回名單</button>`;
     }
   }
+  if (s.type === 'export') {
+    const today = new Date().toLocaleDateString('sv-SE');
+    const mon = mondayOf(today);
+    const first = today.slice(0, 8) + '01';
+    const nextFirst = (() => { const x = new Date(first + 'T12:00:00'); x.setMonth(x.getMonth() + 1); return x.toLocaleDateString('sv-SE'); })();
+    const lastOf = f => { const x = new Date(f + 'T12:00:00'); x.setMonth(x.getMonth() + 1); x.setDate(0); return x.toLocaleDateString('sv-SE'); };
+    const presets = [['本週', mon, shiftDate(mon, 6)], ['下週', shiftDate(mon, 7), shiftDate(mon, 13)], ['本月', first, lastOf(first)], ['下個月', nextFirst, lastOf(nextFirst)]];
+    if (!s.from) { s.from = presets[0][1]; s.to = presets[0][2]; }
+    const inLine = !DEMO && window.liff && liff.isInClient && liff.isInClient();
+    inner = `<h2>下載上課清單</h2>
+      <div class="sub">所有老師的課，依老師、日期排序；Excel 或 Google 試算表都能直接打開</div>
+      <div class="seg branch" style="flex-wrap:wrap">${presets.map(([t, f, e]) => `<button class="${s.from === f && s.to === e ? 'on' : ''}" onclick="state.sheet.from='${f}';state.sheet.to='${e}';render()">${t}</button>`).join('')}</div>
+      <div class="row" style="gap:8px">
+        <div class="grow"><label>從</label><input class="input" type="date" value="${s.from}" onchange="state.sheet.from=this.value;render()"></div>
+        <div class="grow"><label>到</label><input class="input" type="date" value="${s.to}" onchange="state.sheet.to=this.value;render()"></div></div>
+      <p style="font-size:13px;color:var(--muted)">內容：日期、星期、時間、館別、老師、課程、名額、已預約人數、學員名單（含出缺席）、候補、狀態</p>
+      ${inLine ? `<p style="font-size:13px;color:var(--danger)">LINE 裡面的瀏覽器可能無法下載檔案。建議用電腦打開預約頁下載，或按下方按鈕改用手機瀏覽器開啟。</p>
+        <button class="btn block ghost" onclick="liff.openWindow({ url: 'https://liff.line.me/' + LIFF_ID, external: true })">用手機瀏覽器開啟</button><div style="height:8px"></div>` : ''}
+      <button class="btn block" ${state.busy ? 'disabled' : ''} onclick="downloadExport()">${state.busy ? '整理清單中… 🧘‍♀️' : '⬇ 下載（CSV）'}</button>
+      <div style="height:8px"></div><button class="btn block ghost" onclick="closeSheet()">關閉</button>`;
+  }
   if (s.type === 'extend') {
     const m = state.admin.members.find(x => x.userId === s.id);
     inner = `<h2>延長 ${esc(m.name)} 的方案</h2>
@@ -711,6 +733,23 @@ function leaveBooking(id) {
 }
 function adminSub(s) { state.admin.sub = s; if (s === 'members') state.admin.members = null; if (s === 'schedule' && state.admin.sched) state.admin.sched.data = null; render(); }
 function openCredits(id) { state.sheet = { type: 'credits', id }; render(); }
+function openExport() { state.sheet = { type: 'export' }; render(); }
+function csvCell(v) { v = String(v ?? ''); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }
+function downloadExport() {
+  const s = state.sheet;
+  run(async () => {
+    const r = await api('admin.export', { from: s.from, to: s.to });
+    const head = ['老師', '日期', '星期', '開始', '結束', '館別', '課程', '名額', '已預約', '學員', '候補', '狀態'];
+    const lines = [head].concat(r.rows.map(x => [x.teacher, x.date, x.weekday, x.start, x.end, x.branch, x.title, x.capacity, x.booked, x.students, x.waitlist, x.status]));
+    const csv = '\uFEFF' + lines.map(row => row.map(csvCell).join(',')).join('\r\n');   // 開頭的 BOM 讓 Excel 正確顯示中文
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    a.download = `上課清單_${r.from}_${r.to}.csv`;
+    document.body.appendChild(a); a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+    toast(`已下載 ${r.rows.length} 堂課`);
+  });
+}
 function openExtend(id) { state.sheet = { type: 'extend', id, note: '' }; render(); }
 function extendPlan(userId, w) {
   const note = (state.sheet && state.sheet.note) || '';
@@ -879,6 +918,11 @@ const Demo = (() => {
     }
     if (action === 'admin.checkin') return {};
     if (action === 'admin.memberList') return members.map(m => ({ ...m }));
+    if (action === 'admin.export') {
+      const rows = classes.filter(c => c.date >= p.from && c.date <= p.to).map(c => ({ date: c.date, weekday: '週' + '日一二三四五六'[new Date(c.date + 'T12:00:00').getDay()], start: c.start, end: c.end, branch: c.branch, teacher: c.teacher, title: c.title, capacity: c.capacity, booked: c.booked, students: c.booked ? '林怡君（出席）、陳佩珊' .split('、').slice(0, c.booked).join('、') : '', waitlist: '', status: c.status }));
+      rows.sort((a, b) => a.teacher.localeCompare(b.teacher, 'zh-Hant') || (a.date + a.start).localeCompare(b.date + b.start));
+      return { from: p.from, to: p.to, rows };
+    }
     if (action === 'admin.extend') {
       const w = members.find(x => x.userId === p.userId).wallets[p.wallet];
       const d = new Date(w.expiry + 'T12:00:00'); d.setDate(d.getDate() + 7); w.expiry = dstr(d); return { expiry: w.expiry };
