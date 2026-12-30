@@ -604,10 +604,10 @@ function sheetView() {
     const w = state.admin.sched.data;
     const pick = (field, list) => `<div class="seg branch">${list.map(v => `<button class="${v === s[field] ? 'on' : ''}" onclick="state.sheet.${field}='${esc(v)}';render()">${esc(v)}</button>`).join('')}</div>`;
     inner = `<h2>排一堂課</h2>
-      <div class="sub">${md(s.date)}（${wd(s.date)}）${s.start} 開始・${w.minutes} 分鐘${state.admin.sched.teacher ? '・' + esc(state.admin.sched.teacher) + (state.admin.sched.teacher === '不指定' ? '' : ' 老師') : ''}</div>
+      <div class="sub">${md(s.date)}（${wd(s.date)}）${s.start} 開始・${(w.courseMinutes || {})[s.title] || w.minutes} 分鐘${state.admin.sched.teacher ? '・' + esc(state.admin.sched.teacher) + (state.admin.sched.teacher === '不指定' ? '' : ' 老師') : ''}</div>
       <label>課程</label>${pick('title', w.titles)}
       ${w.branches.length > 1 ? `<label>館別</label>${pick('branch', w.branches)}` : ''}
-      <p style="font-size:13px;color:var(--muted)">名額會依課程自動帶入：一對一 1 位、一對二 1 組（兩人同行，一位預約即可）、精緻小班 4 位</p>
+      <p style="font-size:13px;color:var(--muted)">名額、分鐘數和扣點會依試算表「課程種類」自動帶入</p>
       <button class="btn block" ${state.busy ? 'disabled' : ''} onclick="saveSlot()">${state.busy ? '排課中… 🧘‍♀️' : '確定排課'}</button>
       <div style="height:8px"></div><button class="btn block ghost" onclick="closeSheet()">取消</button>`;
   }
