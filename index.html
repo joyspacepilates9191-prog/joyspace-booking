@@ -307,6 +307,7 @@ function toast(msg, err) {
 }
 async function run(fn, okMsg) {
   if (state.busy) return;
+  if (state.syncing) { toast('剛剛那筆預約還在送出，等一下下 🧘‍♀️'); return; }
   if (state.stale) { toast('正在更新最新課表，請等一下下再按 🧘‍♀️'); return; }
   if (state.offline) { toast('目前連不上系統，請關閉頁面後重新開啟', true); return; }
   state.busy = true; render();
@@ -416,7 +417,8 @@ function mineView() {
       <div class="grow"><b>${md(b.date)}（${wd(b.date)}）${b.start}</b>
         <div style="color:var(--muted);font-size:13px">${esc(b.title)}${teacherOf(b) ? '・' + teacherOf(b) : ''}${b.isPrivate && !/一對[一二]/.test(String(b.title || '')) ? '・一對一' : ''}${branches().length > 1 && b.branch ? '・' + esc(b.branch) : ''}</div></div>
       ${statusTag(b.status)}</div>
-      ${showCancel ? (b.canCancel
+      ${showCancel && b.pending ? `<div style="margin-top:10px;font-size:12px;color:var(--muted)">預約送出中，完成後會收到 LINE 確認訊息 💌</div>`
+        : showCancel ? (b.canCancel
         ? `<div style="margin-top:12px"><button class="btn danger" onclick="openCancel('${b.bookingId}')">取消${b.status === '候補' ? '候補' : '預約'}</button></div>`
         : b.canLeave
         ? `<div style="margin-top:12px"><button class="btn warm" onclick="openLeave('${b.bookingId}')">臨時請假（不扣除・剩 ${b.leaveLeft} 次）</button></div>`
@@ -805,7 +807,31 @@ function cycleHints(list) {
   }, 3000);
   return () => clearInterval(t);
 }
+/* 預約秒回：手機先算得出一定訂得到（有名額、點數夠、方案沒過期），就先顯示成功，背後再送出；
+   萬一被別人搶先或系統說不行，會自動改回來並跳出原因 */
 function book(id) {
+  if (state.busy || state.stale || state.offline || state.syncing) return bookSlow(id);
+  const d = state.data, c = d.classes.find(x => x.id === id);
+  const cost = (c && c.cost) || { wallet: '一對一', unit: '堂', amount: 1 };
+  const w = wallet(d.member, cost.wallet);
+  const today = new Date().toLocaleDateString('sv-SE');
+  const sure = c && !c.myStatus && c.booked < c.capacity && w.balance >= cost.amount && !(w.expiry && w.expiry < today);
+  if (!sure) return bookSlow(id);
+
+  const before = JSON.parse(JSON.stringify(d));
+  c.booked++; c.myStatus = '已預約'; c.myBookingId = 'pending';
+  if (d.member.wallets && d.member.wallets[cost.wallet]) d.member.wallets[cost.wallet].balance -= cost.amount;
+  d.myBookings.push({ bookingId: 'pending', pending: true, status: '已預約', classId: c.id, date: c.date, start: c.start, end: c.end,
+    title: c.title, teacher: c.teacher, isPrivate: c.isPrivate, branch: c.branch, cost, canCancel: false, canLeave: false, leaveLeft: w.leaveLeft });
+  state.sheet = null; state.syncing = true; render();
+  toast('預約成功！準備好一起動起來吧 🎉');
+  api('book', { classId: id })
+    .then(() => reload())
+    .catch(e => { applyData(before); toast('這堂沒有預約成功：' + e.message, true); return reload().catch(() => {}); })
+    .finally(() => { state.syncing = false; render(); });
+}
+function bookSlow(id) {
+  if (state.syncing) { toast('剛剛那筆預約還在送出，等一下下 🧘‍♀️'); return; }
   const c = state.data.classes.find(x => x.id === id);
   const stop = cycleHints(c && c.booked >= c.capacity ? WAIT_HINTS : BOOK_HINTS);
   run(async () => {
