@@ -6,6 +6,21 @@
 <title>Joy Space Pilates 課程預約</title>
 <meta name="claude:search" content="皮拉提斯教室的 LINE 課程預約頁示範版。學員可以依日期瀏覽課表、預約或候補課程、取消預約，並查看剩餘堂數與點數（一對一、一對二扣堂數，精緻小班扣點數）；管理者可點名、看名單、為學員加值堂數；老師只能為自己的課點名、看名單。一對一課程以空檔方式開放預約，額滿可候補。有光明館、星光館兩館，課表上方可切換館別，堂數兩館共用。手機版介面，暖米色底搭配鼠尾草綠按鈕，類似預約 App。">
 
+<script>
+/* ========= 只需要改這兩行 ========= */
+/* （logo：把圖片命名為 logo.png，和 index.html 放在同一個 GitHub repository 即可） */
+const LIFF_ID = '2013156542-HbQtVimN';          // 例：2001234567-AbCdEfGh
+const API_URL = 'https://script.google.com/macros/s/AKfycbwRYczX_UjD5bxSqMn8PxPuYebN7ZebCmnF3KPoEMj0mtB4MHb7WuDhAnFgIOplq_A-VQ/exec'; // 例：https://script.google.com/macros/s/xxxx/exec
+
+/* 頁面一打開就先抓公開課表，和 LINE 登入同時進行（加快第一次開啟） */
+var PUBLIC_PREFETCH = (function () {
+  try {
+    if (/[?&]demo/.test(location.search) || !/^\d{6,}-\w+$/.test(LIFF_ID)) return null;
+    return fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'public' }) })
+      .then(r => r.json()).then(j => j.ok ? j.data : null).catch(() => null);
+  } catch (e) { return null; }
+})();
+</script>
 <script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
 <style>
   :root {
@@ -127,14 +142,10 @@
 <div id="app"><div class="loading">
   <div class="spinner"></div>
   <b style="color:var(--ink);font-weight:500">你快在運動的路上了 🏃‍♀️</b>
-  <span id="loadHint" class="load-hint">第一次開啟需要 10～20 秒<br>先跟著深呼吸一下吧～</span>
+  <span id="loadHint" class="load-hint">第一次開啟要稍等一下<br>先跟著深呼吸一下吧～</span>
 </div></div>
 
 <script>
-/* ========= 只需要改這兩行 ========= */
-/* （logo：把圖片命名為 logo.png，和 index.html 放在同一個 GitHub repository 即可） */
-const LIFF_ID = '2013156542-HbQtVimN';          // 例：2001234567-AbCdEfGh
-const API_URL = 'https://script.google.com/macros/s/AKfycbwRYczX_UjD5bxSqMn8PxPuYebN7ZebCmnF3KPoEMj0mtB4MHb7WuDhAnFgIOplq_A-VQ/exec'; // 例：https://script.google.com/macros/s/xxxx/exec
 /* ================================== */
 
 const DEMO = !/^\d{6,}-\w+$/.test(LIFF_ID) || new URLSearchParams(location.search).has('demo');
@@ -175,6 +186,7 @@ function stopLoadHints() { loadTimers.forEach(clearTimeout); }
 
 async function boot() {
   const hadCache = showCached();
+  if (!hadCache && PUBLIC_PREFETCH) PUBLIC_PREFETCH.then(showPreview);
   try {
     if (!DEMO) {
       await liff.init({ liffId: LIFF_ID });
@@ -185,7 +197,7 @@ async function boot() {
     stopLoadHints();
   } catch (e) {
     stopLoadHints();
-    if (hadCache) { state.stale = false; state.offline = e.message; render(); return; }
+    if (hadCache || (state.data && state.data.preview)) { state.stale = false; state.offline = e.message; render(); return; }
     document.getElementById('app').innerHTML =
       `<div class="loading"><b style="color:var(--ink)">無法載入</b><span>${esc(e.message)}</span>
        <button class="btn" onclick="location.reload()">重新整理</button></div>`;
@@ -210,6 +222,17 @@ function showCached() {
   state.stale = true;
   applyData(cached);
   return true;
+}
+
+/* 第一次開啟：登入還沒好之前，先秀出公開課表（不能預約，登入好就自動換成完整畫面） */
+function showPreview(pub) {
+  if (!pub || state.data) return;
+  stopLoadHints();
+  state.stale = true;
+  applyData(Object.assign({}, pub, {
+    preview: true, profile: { displayName: '', pictureUrl: '' }, member: null,
+    myBookings: [], manageClasses: [], plans: [], isAdmin: false, isTeacher: false, role: null
+  }));
 }
 
 async function reload() {
@@ -304,7 +327,7 @@ function render() {
   const d = state.data;
   if (!d) return;
   const app = document.getElementById('app');
-  if (!d.member) { app.innerHTML = header() + registerView(); return; }
+  if (!d.member && !d.preview) { app.innerHTML = header() + registerView(); return; }
 
   const tabs = [['classes', '課表'], ['mine', '我的預約'], ['plan', '我的方案']];
   if (canManage()) tabs.push(['admin', '管理']);
@@ -328,7 +351,8 @@ function logoFooter() {
 
 function header() {
   const d = state.data;
-  const bar = state.stale ? `<div class="notice" style="background:var(--accent-soft);color:var(--accent-dark)">正在更新最新課表…</div>`
+  const bar = state.stale && d.preview ? `<div class="notice" style="background:var(--accent-soft);color:var(--accent-dark)">正在幫你登入 LINE，先逛逛課表吧 👀</div>`
+    : state.stale ? `<div class="notice" style="background:var(--accent-soft);color:var(--accent-dark)">正在更新最新課表…</div>`
     : state.offline ? `<div class="notice" style="background:var(--danger-soft);color:var(--danger)">目前連不上系統，看到的是上次的課表。請關閉頁面後重新開啟</div>` : '';
   return bar + `<header>
       <div class="brand"><small>CLASS BOOKING</small><b>${esc(d.settings.studioName)}</b></div>
@@ -718,10 +742,11 @@ function sheetView() {
 }
 
 /* ---------- 動作 ---------- */
-function go(t) { state.tab = t; state.sheet = null; render(); scrollTo(0, 0); }
+function waitLogin() { if (state.data && state.data.preview) { toast('正在幫你登入，再等一下下就好 🧘‍♀️'); return true; } return false; }
+function go(t) { if (t !== 'classes' && waitLogin()) return; state.tab = t; state.sheet = null; render(); scrollTo(0, 0); }
 function pickDay(d) { state.day = d; render(); }
 function closeSheet() { state.sheet = null; render(); }
-function openBook(id) { state.sheet = { type: 'book', id }; render(); }
+function openBook(id) { if (waitLogin()) return; state.sheet = { type: 'book', id }; render(); }
 function openCancel(id) { state.sheet = { type: 'cancel', id }; render(); }
 function openLeave(id) { state.sheet = { type: 'leave', id }; render(); }
 function leaveBooking(id) {
