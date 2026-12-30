@@ -169,6 +169,7 @@ async function api(action, payload) {
   });
   const json = await res.json();
   if (!json.ok) throw new Error(json.error || '發生錯誤');
+  if (json.fresh) freshData = json.fresh; // 後端順便帶回最新畫面，reload 就不用再問一次
   return json.data;
 }
 
@@ -235,8 +236,10 @@ function showPreview(pub) {
   }));
 }
 
+let freshData = null;
 async function reload() {
-  const data = await api('init');
+  const data = freshData || await api('init');
+  freshData = null;
   state.stale = false;
   saveCache(data);
   applyData(data);
